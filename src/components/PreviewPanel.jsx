@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
+import { Play, Pause, RotateCcw } from 'lucide-react';
 import { formatTimecode } from '../utils/format.js';
 
 export default function PreviewPanel({
-  previewCanvasRef, isReady, error,
-  duration, currentTime, onScrub, aspectRatio,
+  previewCanvasRef,
+  isReady,
+  error,
+  duration,
+  currentTime,
+  onScrub,
+  aspectRatio,
+  settings,
 }) {
   const [playing, setPlaying] = useState(false);
 
@@ -29,29 +36,57 @@ export default function PreviewPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, duration]);
 
+  function handleReset() {
+    setPlaying(false);
+    onScrub(0);
+  }
+
   return (
     <div className="card">
-      <div
-        className="preview-wrap"
-        style={{ aspectRatio: String(aspectRatio) }}
-      >
-        <canvas
-          ref={previewCanvasRef}
-          className="preview-canvas"
-        />
+      <div className="preview-stage">
+        <div
+          className="preview-canvas-wrap"
+          style={{ aspectRatio: String(aspectRatio) }}
+        >
+          <canvas ref={previewCanvasRef} className="preview-canvas" />
+        </div>
+
+        <div className="preview-status">
+          <div style={{ display: 'flex', gap: 8 }}>
+            <span className="status-badge">
+              {settings.width}×{settings.height}
+            </span>
+            <span className="status-badge">{settings.fps} FPS</span>
+            {settings.transparent && (
+              <span className="status-badge" style={{ color: 'var(--accent)' }}>
+                Alpha
+              </span>
+            )}
+          </div>
+          {error && (
+            <span style={{ color: 'var(--danger)', fontWeight: 500 }}>
+              ⚠ {error}
+            </span>
+          )}
+          {!isReady && !error && (
+            <span style={{ color: 'var(--text-muted)' }}>Menyiapkan preview…</span>
+          )}
+        </div>
       </div>
 
       <div className="timeline">
         <button
-          className="btn"
+          className="timeline-play"
           onClick={() => setPlaying((p) => !p)}
           disabled={!isReady}
           aria-label={playing ? 'Pause' : 'Play'}
         >
-          {playing ? '⏸' : '▶'}
+          {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />}
         </button>
+
         <input
           type="range"
+          className="timeline-slider"
           min={0}
           max={duration}
           step={0.01}
@@ -59,15 +94,22 @@ export default function PreviewPanel({
           onChange={(e) => onScrub(Number(e.target.value))}
           disabled={!isReady}
         />
-        <div className="timecode">
-          {formatTimecode(currentTime)} / {formatTimecode(duration)}
-        </div>
-      </div>
 
-      {error && <div className="warn">⚠ {error}</div>}
-      {!isReady && !error && (
-        <div className="warn">Menyiapkan preview…</div>
-      )}
+        <div className="timeline-time">
+          {formatTimecode(currentTime)}
+          <span className="sep">/</span>
+          {formatTimecode(duration)}
+        </div>
+
+        <button
+          className="btn btn-sm btn-icon"
+          onClick={handleReset}
+          title="Reset ke awal"
+          disabled={!isReady || currentTime === 0}
+        >
+          <RotateCcw size={13} />
+        </button>
+      </div>
     </div>
   );
 }
