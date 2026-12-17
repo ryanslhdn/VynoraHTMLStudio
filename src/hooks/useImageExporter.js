@@ -3,11 +3,7 @@ import { exportImage as exportImageCore } from '../core/imageExporter.js';
 
 export function useImageExporter() {
   const [isExporting, setIsExporting] = useState(false);
-  const [progress, setProgress] = useState({
-    current: 0,
-    total: 0,
-    phase: 'idle',
-  });
+  const [progress, setProgress] = useState({ current: 0, total: 0, phase: 'idle' });
   const [outputUrl, setOutputUrl] = useState(null);
   const [outputMeta, setOutputMeta] = useState(null);
   const [error, setError] = useState(null);
@@ -16,9 +12,7 @@ export function useImageExporter() {
   const cancelRef = useRef(false);
   const objectUrlRef = useRef(null);
 
-  const cancel = useCallback(() => {
-    cancelRef.current = true;
-  }, []);
+  const cancel = useCallback(() => { cancelRef.current = true; }, []);
 
   const reset = useCallback(() => {
     if (objectUrlRef.current) {
@@ -37,26 +31,16 @@ export function useImageExporter() {
   const exportImage = useCallback(async (opts) => {
     if (isExportingRef.current) {
       console.warn('[vynora] Export gambar sedang berlangsung, abaikan.');
-      return;
+      return null;
     }
 
     const {
-      code,
-      width,
-      height,
-      format,
-      quality,
-      transparent,
-      captureTime,
-      bgColor,
-      skipBackground = true,
-      removeBackground = false,
+      code, width, height, format, quality,
+      transparent, captureTime, bgColor,
+      skipBackground = true, removeBackground = false, seed = 1,
     } = opts;
 
-    if (!code?.trim()) {
-      setError('Kode HTML kosong. Tempel kode dulu.');
-      return;
-    }
+    if (!code?.trim()) { setError('Kode HTML kosong. Tempel kode dulu.'); return null; }
 
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -72,17 +56,10 @@ export function useImageExporter() {
 
     try {
       const { blob, meta } = await exportImageCore({
-        code,
-        width,
-        height,
-        format,
-        quality,
-        transparent,
-        captureTime,
-        bgColor,
-        skipBackground,
-        removeBackground,
-        fps: 60,
+        code, width, height, format, quality,
+        transparent, captureTime, bgColor,
+        skipBackground, removeBackground,
+        fps: 60, seed,
         onProgress: (p) => setProgress(p),
         isCancelled: () => cancelRef.current,
       });
@@ -101,30 +78,21 @@ export function useImageExporter() {
       const ext = format === 'jpeg' ? 'jpg' : 'png';
       const filename = `vynora-img-${stamp}-${width}x${height}.${ext}`;
 
+      const fullMeta = { ...meta, filename };
       setOutputUrl(url);
-      setOutputMeta({ ...meta, filename });
-      setProgress((prev) => ({
-        current: prev.total,
-        total: prev.total,
-        phase: 'done',
-      }));
+      setOutputMeta(fullMeta);
+      setProgress((prev) => ({ current: prev.total, total: prev.total, phase: 'done' }));
+
+      return { blob, meta: fullMeta };
     } catch (e) {
       console.error('[vynora] Image export error:', e);
       setError(e?.message || String(e));
+      return null;
     } finally {
       isExportingRef.current = false;
       setIsExporting(false);
     }
   }, []);
 
-  return {
-    isExporting,
-    progress,
-    outputUrl,
-    outputMeta,
-    error,
-    exportImage,
-    cancel,
-    reset,
-  };
+  return { isExporting, progress, outputUrl, outputMeta, error, exportImage, cancel, reset };
 }
