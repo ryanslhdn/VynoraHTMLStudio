@@ -9,6 +9,7 @@ import {
 import { formatBytes } from '../utils/format.js';
 
 export default function ProgressOverlay({
+  mode = 'video',
   progress,
   outputUrl,
   outputMeta,
@@ -24,10 +25,13 @@ export default function ProgressOverlay({
     {
       init: 'Menyiapkan…',
       'loading-iframe': 'Memuat kode HTML…',
-      encoding: `Merender frame ${progress.current}/${progress.total}`,
-      finalizing: 'Menyelesaikan file video…',
+      encoding: mode === 'image' ? 'Mengode gambar…' : `Merender frame ${progress.current}/${progress.total}`,
+      capturing: 'Mengambil frame…',
+      finalizing: 'Menyelesaikan file…',
       done: 'Selesai!',
     }[progress.phase] || '';
+
+  const isImage = outputMeta?.type === 'image' || mode === 'image';
 
   return (
     <div className="overlay" onClick={error || outputUrl ? onClose : undefined}>
@@ -37,7 +41,7 @@ export default function ProgressOverlay({
             <div className="overlay-icon danger">
               <XCircle size={24} />
             </div>
-            <h3 className="overlay-title">Render Gagal</h3>
+            <h3 className="overlay-title">Proses Gagal</h3>
             <p className="overlay-subtitle">{error}</p>
             <div className="overlay-actions">
               <button className="btn" onClick={onClose}>
@@ -51,19 +55,38 @@ export default function ProgressOverlay({
             <div className="overlay-icon success">
               <CheckCircle2 size={24} />
             </div>
-            <h3 className="overlay-title">Video Siap</h3>
+            <h3 className="overlay-title">
+              {isImage ? 'Gambar Siap' : 'Video Siap'}
+            </h3>
             <p className="overlay-subtitle">File siap diunduh</p>
 
             <div className="overlay-meta">
               <span className="meta-chip">
                 {outputMeta.width}×{outputMeta.height}
               </span>
-              <span className="meta-chip">{outputMeta.fps} FPS</span>
-              <span className="meta-chip">{outputMeta.duration}s</span>
-              <span className="meta-chip">
-                {formatBytes(outputMeta.size)}
-              </span>
-              <span className="meta-chip">.{outputMeta.format}</span>
+              {isImage ? (
+                <>
+                  <span className="meta-chip">
+                    {outputMeta.mp?.toFixed(2)} MP
+                  </span>
+                  <span className="meta-chip">
+                    .{outputMeta.format === 'jpeg' ? 'jpg' : 'png'}
+                  </span>
+                  {outputMeta.transparent && (
+                    <span className="meta-chip">Transparent</span>
+                  )}
+                  <span className="meta-chip">
+                    t={Number(outputMeta.captureTime || 0).toFixed(2)}s
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="meta-chip">{outputMeta.fps} FPS</span>
+                  <span className="meta-chip">{outputMeta.duration}s</span>
+                  <span className="meta-chip">.{outputMeta.format}</span>
+                </>
+              )}
+              <span className="meta-chip">{formatBytes(outputMeta.size)}</span>
             </div>
 
             {outputMeta.usedFallback && (
@@ -103,7 +126,9 @@ export default function ProgressOverlay({
             <div className="overlay-icon">
               <Loader2 size={24} className="spinner" />
             </div>
-            <h3 className="overlay-title">Merender Video</h3>
+            <h3 className="overlay-title">
+              {isImage ? 'Memproses Gambar' : 'Merender Video'}
+            </h3>
             <p className="overlay-subtitle">{phaseLabel}</p>
 
             <div className="progress-bar">
@@ -112,7 +137,7 @@ export default function ProgressOverlay({
             <div className="progress-meta">
               <span>{pct}%</span>
               <span>
-                {progress.current} / {progress.total} frames
+                {progress.current} / {progress.total}
               </span>
             </div>
 
