@@ -260,7 +260,7 @@ export default function App() {
           outputUrl={exporter.outputUrl}
           outputMeta={exporter.outputMeta}
           error={exporter.error}
-          onClose={() => window.location.reload()}
+          onClose={exporter.reset}
           onCancel={exporter.cancel}
         />
       )}
