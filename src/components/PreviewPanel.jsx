@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Play, Pause, RotateCcw, RefreshCw, AlertTriangle } from 'lucide-react';
+import {
+  Play, Pause, RotateCcw, RefreshCw, AlertTriangle,
+  SkipBack, SkipForward, StepBack, StepForward, Camera,
+} from 'lucide-react';
 import { formatTimecode } from '../utils/format.js';
 
 export default function PreviewPanel({
@@ -12,6 +15,8 @@ export default function PreviewPanel({
   aspectRatio,
   settings,
   onReload,
+  onQuickSnapshot,
+  isExporting = false,
 }) {
   const [playing, setPlaying] = useState(false);
 
@@ -60,6 +65,14 @@ export default function PreviewPanel({
     onScrub(Number(e.target.value));
   }
 
+  function step(delta) {
+    if (playing) setPlaying(false);
+    const next = Math.max(0, Math.min(duration, currentTime + delta));
+    onScrub(next);
+  }
+
+  const fps = settings.fps || 60;
+
   return (
     <div className="card">
       <div className="preview-stage">
@@ -75,12 +88,9 @@ export default function PreviewPanel({
             <span className="status-badge">
               {settings.width}×{settings.height}
             </span>
-            <span className="status-badge">{settings.fps} FPS</span>
+            <span className="status-badge">{fps} FPS</span>
             {settings.transparent && (
-              <span
-                className="status-badge"
-                style={{ color: 'var(--accent)' }}
-              >
+              <span className="status-badge" style={{ color: 'var(--accent)' }}>
                 Alpha
               </span>
             )}
@@ -100,9 +110,7 @@ export default function PreviewPanel({
             </span>
           )}
           {!isReady && !error && (
-            <span style={{ color: 'var(--text-muted)' }}>
-              Menyiapkan preview…
-            </span>
+            <span style={{ color: 'var(--text-muted)' }}>Menyiapkan preview…</span>
           )}
         </div>
       </div>
@@ -138,6 +146,41 @@ export default function PreviewPanel({
           {formatTimecode(duration)}
         </div>
 
+        <div className="stepper-group">
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => step(-1)}
+            title="Mundur 1 detik"
+            disabled={!isReady || currentTime <= 0}
+          >
+            <SkipBack size={12} />
+          </button>
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => step(-1 / fps)}
+            title="Mundur 1 frame"
+            disabled={!isReady || currentTime <= 0}
+          >
+            <StepBack size={12} />
+          </button>
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => step(1 / fps)}
+            title="Maju 1 frame"
+            disabled={!isReady || currentTime >= duration}
+          >
+            <StepForward size={12} />
+          </button>
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => step(1)}
+            title="Maju 1 detik"
+            disabled={!isReady || currentTime >= duration}
+          >
+            <SkipForward size={12} />
+          </button>
+        </div>
+
         <button
           className="btn btn-sm btn-icon"
           onClick={handleReset}
@@ -147,11 +190,22 @@ export default function PreviewPanel({
           <RotateCcw size={13} />
         </button>
 
+        {onQuickSnapshot && (
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => onQuickSnapshot(currentTime)}
+            title="Snapshot PNG cepat (resolusi saat ini)"
+            disabled={!isReady || isExporting}
+          >
+            <Camera size={13} />
+          </button>
+        )}
+
         {onReload && (
           <button
             className="btn btn-sm btn-icon"
             onClick={onReload}
-            title="Reload preview (kalau stuck)"
+            title="Reload preview"
           >
             <RefreshCw size={13} />
           </button>
