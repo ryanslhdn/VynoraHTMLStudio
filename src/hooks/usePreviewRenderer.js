@@ -12,52 +12,68 @@ export function usePreviewRenderer({ code, width, height }) {
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState(null);
 
+  // FIX BUG #4: hanya set canvas size kalau benar-benar berubah,
+  // supaya tidak reset context tiap scrub (mencegah flicker).
+  const drawAtTime = useCallback(
+    (tSec) => {
+      const runner = runnerRef.current;
+      const outCanvas = previewCanvasRef.current;
+      if (!runner || !outCanvas) return;
+      try {
+        const userCanvas = runner.captureAtTime(tSec * 1000);
+        if (outCanvas.width !== width) outCanvas.width = width;
+        if (outCanvas.height !== height) outCanvas.height = height;
+        const ctx = outCanvas.getContext('2d');
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(userCanvas, 0, 0, width, height);
+      } catch (e) {
+        setError(e.message);
+      }
+    },
+    [width, height]
+  );
+
   useEffect(() => {
     let cancelled = false;
     setIsReady(false);
     setError(null);
 
-    // Hancurkan runner lama
-    runnerRef.current?.destroy();
-    runnerRef.current = null;
+    // Destroy runner lama sebelum buat yang baru
+    if (runnerRef.current) {
+      try {
+        runnerRef.current.destroy();
+      } catch {}
+      runnerRef.current = null;
+    }
 
     if (!code?.trim()) return;
 
     const runner = new IframeRunner(code, width, height);
     runnerRef.current = runner;
 
-    runner.ready()
+    runner
+      .ready()
       .then(() => {
         if (cancelled) return;
         setIsReady(true);
-        // Render tick pertama untuk mengisi preview
-        try { drawAtTime(0); } catch (e) { setError(e.message); }
+        try {
+          drawAtTime(0);
+        } catch (e) {
+          setError(e.message);
+        }
       })
-      .catch((e) => { if (!cancelled) setError(e.message); });
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
 
     return () => {
       cancelled = true;
-      runner.destroy();
+      try {
+        runner.destroy();
+      } catch {}
       runnerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, width, height]);
-
-  const drawAtTime = useCallback((tSec) => {
-    const runner = runnerRef.current;
-    const outCanvas = previewCanvasRef.current;
-    if (!runner || !outCanvas) return;
-    try {
-      const userCanvas = runner.captureAtTime(tSec * 1000);
-      outCanvas.width = width;
-      outCanvas.height = height;
-      const ctx = outCanvas.getContext('2d');
-      ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(userCanvas, 0, 0, width, height);
-    } catch (e) {
-      setError(e.message);
-    }
-  }, [width, height]);
+  }, [code, width, height, drawAtTime]);
 
   return { previewCanvasRef, isReady, error, scrubTo: drawAtTime };
 }
