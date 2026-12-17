@@ -10,6 +10,7 @@ import {
 export default function CodeEditor({ value, onChange, onLoadSample }) {
   const [pasteSuccess, setPasteSuccess] = useState(false);
   const taRef = useRef(null);
+  const linesRef = useRef(null);
 
   const lineCount = useMemo(() => {
     const n = (value.match(/\n/g) || []).length + 1;
@@ -43,6 +44,13 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
       requestAnimationFrame(() => {
         el.selectionStart = el.selectionEnd = start + 2;
       });
+    }
+  }
+
+  // FIX BUG #1: sync scroll line numbers dengan textarea
+  function handleScroll(e) {
+    if (linesRef.current) {
+      linesRef.current.scrollTop = e.target.scrollTop;
     }
   }
 
@@ -98,7 +106,11 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
       </div>
 
       <div className="editor-wrap">
-        <div className="editor-lines" aria-hidden="true">
+        <div
+          ref={linesRef}
+          className="editor-lines"
+          aria-hidden="true"
+        >
           {lines}
         </div>
         <textarea
@@ -108,6 +120,7 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
+          onScroll={handleScroll}
           placeholder="<!-- Tempel kode HTML lengkap di sini... -->"
         />
       </div>
