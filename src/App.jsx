@@ -104,7 +104,8 @@ export default function App() {
     imageQuality: 0.95,
     captureTime: 0,
     bgColor: '#000000',
-    removeSolidBg: true,
+    skipSolidBg: true,
+    chromaKeyBg: false,
     // shared
     resKey: 'fhd',
     width: 1920,
@@ -215,7 +216,8 @@ export default function App() {
 
     if (resolutionChanged) {
       const res = ALL_RESOLUTIONS.find(
-        (r) => r.width === nextSettings.width && r.height === nextSettings.height
+        (r) =>
+          r.width === nextSettings.width && r.height === nextSettings.height
       );
       if (res && res.aspect !== aspect) {
         setAspect(res.aspect);
@@ -239,7 +241,7 @@ export default function App() {
       ...(target
         ? { resKey: target.key, width: target.width, height: target.height }
         : {}),
-      // FIX BUG #1: saat masuk image mode, sinkronkan captureTime ke currentTime
+      // Saat masuk image mode, sinkronkan captureTime ke currentTime
       ...(nextMode === 'image'
         ? { captureTime: Number(currentTime.toFixed(2)) }
         : {}),
@@ -268,7 +270,8 @@ export default function App() {
         transparent: isPng,
         captureTime: settings.captureTime ?? currentTime,
         bgColor: settings.bgColor,
-        removeBackground: isPng && (settings.removeSolidBg ?? true),
+        skipBackground: isPng && (settings.skipSolidBg ?? true),
+        removeBackground: isPng && (settings.chromaKeyBg ?? false),
       });
     }
   }
