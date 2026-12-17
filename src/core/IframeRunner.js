@@ -36,7 +36,6 @@ const HOOK = `
 <\/script>`;
 
 function injectHook(html) {
-  // Unique marker so browser tidak cache srcdoc yang identik
   const marker = `<!-- vynora-${Date.now()}-${Math.random()} -->`;
 
   if (html.includes('<head>')) {
@@ -50,25 +49,20 @@ function injectHook(html) {
 
 export class IframeRunner {
   constructor(html, width, height) {
-    this.width = width;
-    this.height = height;
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
     this.destroyed = false;
 
     this.iframe = document.createElement('iframe');
     this.iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    // FIX BUG #3: hilangkan visibility:hidden, cukup offscreen kiri
     this.iframe.style.cssText =
       `position:fixed;left:-10000px;top:0;` +
-      `width:${width}px;height:${height}px;border:0;pointer-events:none;visibility:hidden;`;
+      `width:${this.width}px;height:${this.height}px;border:0;pointer-events:none;opacity:0;`;
     this.iframe.srcdoc = injectHook(html);
   }
 
-  /**
-   * Tunggu iframe siap. Timeout 45 detik (sebelumnya 15s terlalu pendek
-   * setelah render beban berat).
-   */
   async ready() {
-    // Append iframe ke DOM HANYA sekarang — memastikan load event
-    // tidak bisa miss listener karena kita attach listener dulu.
     return new Promise((resolve, reject) => {
       if (this.destroyed) {
         reject(new Error('Runner sudah di-destroy'));
@@ -86,7 +80,6 @@ export class IframeRunner {
           if (win?.__vynoraReady) {
             win.__vynoraReady.then(
               () => {
-                // Tick pertama agar user canvas ter-render
                 try { win.__vynoraTick(0); } catch {}
                 resolve();
               },
@@ -103,10 +96,7 @@ export class IframeRunner {
         }
       };
 
-      // Attach listener DULU sebelum append ke DOM
       this.iframe.addEventListener('load', onLoad, { once: true });
-
-      // Baru append
       document.body.appendChild(this.iframe);
     });
   }
