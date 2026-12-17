@@ -121,7 +121,9 @@ export default function ExportPanel({
               <div className="stepper">
                 <button
                   className="stepper-btn"
-                  onClick={() => update({ duration: Math.max(1, settings.duration - 1) })}
+                  onClick={() =>
+                    update({ duration: Math.max(1, settings.duration - 1) })
+                  }
                   aria-label="Kurangi durasi"
                 >
                   <Minus size={12} />
@@ -132,11 +134,15 @@ export default function ExportPanel({
                   min={1}
                   max={60}
                   value={settings.duration}
-                  onChange={(e) => update({ duration: Number(e.target.value) || 1 })}
+                  onChange={(e) =>
+                    update({ duration: Number(e.target.value) || 1 })
+                  }
                 />
                 <button
                   className="stepper-btn"
-                  onClick={() => update({ duration: Math.min(60, settings.duration + 1) })}
+                  onClick={() =>
+                    update({ duration: Math.min(60, settings.duration + 1) })
+                  }
                   aria-label="Tambah durasi"
                 >
                   <Plus size={12} />
@@ -148,7 +154,9 @@ export default function ExportPanel({
                 {DURATION_PRESETS.map((d) => (
                   <button
                     key={d}
-                    className={`pill ${settings.duration === d ? 'active' : ''}`}
+                    className={`pill ${
+                      settings.duration === d ? 'active' : ''
+                    }`}
                     onClick={() => update({ duration: d })}
                     style={{ height: 26, padding: '0 10px', fontSize: 11 }}
                   >
@@ -169,7 +177,9 @@ export default function ExportPanel({
               {RESOLUTIONS.map((r) => (
                 <button
                   key={r.key}
-                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  className={`pill ${
+                    settings.resKey === r.key ? 'active' : ''
+                  }`}
                   onClick={() =>
                     update({ resKey: r.key, width: r.width, height: r.height })
                   }
@@ -207,13 +217,17 @@ export default function ExportPanel({
             </div>
             <div className="segmented">
               <button
-                className={`segmented-item ${settings.transparent ? 'active' : ''}`}
+                className={`segmented-item ${
+                  settings.transparent ? 'active' : ''
+                }`}
                 onClick={() => update({ transparent: true, format: 'webm' })}
               >
                 Yes
               </button>
               <button
-                className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
+                className={`segmented-item ${
+                  !settings.transparent ? 'active' : ''
+                }`}
                 onClick={() => update({ transparent: false })}
               >
                 No
@@ -234,13 +248,17 @@ export default function ExportPanel({
             </div>
             <div className="segmented">
               <button
-                className={`segmented-item ${settings.format === 'mp4' ? 'active' : ''}`}
+                className={`segmented-item ${
+                  settings.format === 'mp4' ? 'active' : ''
+                }`}
                 onClick={() => update({ format: 'mp4', transparent: false })}
               >
                 .mp4
               </button>
               <button
-                className={`segmented-item ${settings.format === 'webm' ? 'active' : ''}`}
+                className={`segmented-item ${
+                  settings.format === 'webm' ? 'active' : ''
+                }`}
                 onClick={() => update({ format: 'webm' })}
               >
                 .webm
@@ -296,7 +314,8 @@ export default function ExportPanel({
               </button>
             </div>
             <div className="settings-hint">
-              Frame diambil pada detik ini. Geser timeline preview untuk melihat pose terbaik — nilainya sinkron otomatis.
+              Frame diambil pada detik ini. Geser timeline preview untuk melihat
+              pose terbaik — nilainya sinkron otomatis.
             </div>
           </div>
 
@@ -308,13 +327,17 @@ export default function ExportPanel({
             </div>
             <div className="segmented">
               <button
-                className={`segmented-item ${settings.imageFormat === 'png' ? 'active' : ''}`}
+                className={`segmented-item ${
+                  settings.imageFormat === 'png' ? 'active' : ''
+                }`}
                 onClick={() => update({ imageFormat: 'png' })}
               >
                 PNG Transparan
               </button>
               <button
-                className={`segmented-item ${settings.imageFormat === 'jpeg' ? 'active' : ''}`}
+                className={`segmented-item ${
+                  settings.imageFormat === 'jpeg' ? 'active' : ''
+                }`}
                 onClick={() => update({ imageFormat: 'jpeg' })}
               >
                 JPEG
@@ -327,24 +350,71 @@ export default function ExportPanel({
             </div>
 
             {settings.imageFormat === 'png' && (
-              <label
+              <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
                   marginTop: 10,
-                  fontSize: 11.5,
-                  color: 'var(--text-secondary)',
-                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={settings.removeSolidBg ?? true}
-                  onChange={(e) => update({ removeSolidBg: e.target.checked })}
-                />
-                Hapus background solid otomatis (Chroma Key)
-              </label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 2 }}
+                    checked={settings.skipSolidBg ?? true}
+                    onChange={(e) =>
+                      update({ skipSolidBg: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong style={{ color: 'var(--text)' }}>
+                      Auto-skip background penuh (Direkomendasikan)
+                    </strong>
+                    <br />
+                    Melewati <code>fillRect(0,0,w,h)</code> & vignette
+                    full-screen agar transparansi native, tepi objek tetap
+                    halus.
+                  </span>
+                </label>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 2 }}
+                    checked={settings.chromaKeyBg ?? false}
+                    onChange={(e) =>
+                      update({ chromaKeyBg: e.target.checked })
+                    }
+                  />
+                  <span>
+                    Chroma Key cadangan (soft flood-fill)
+                    <br />
+                    Untuk background yang digambar via gambar/CSS/WebGL.
+                    Aktifkan hanya jika auto-skip belum bersih.
+                  </span>
+                </label>
+              </div>
             )}
           </div>
 
@@ -358,7 +428,9 @@ export default function ExportPanel({
               {IMAGE_RESOLUTIONS.map((r) => (
                 <button
                   key={r.key}
-                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  className={`pill ${
+                    settings.resKey === r.key ? 'active' : ''
+                  }`}
                   onClick={() =>
                     update({ resKey: r.key, width: r.width, height: r.height })
                   }
@@ -401,7 +473,8 @@ export default function ExportPanel({
               <div className="settings-section">
                 <div className="settings-label">
                   <Sparkles size={12} />
-                  JPEG Quality: {Math.round((settings.imageQuality ?? 0.95) * 100)}%
+                  JPEG Quality:{' '}
+                  {Math.round((settings.imageQuality ?? 0.95) * 100)}%
                 </div>
                 <input
                   type="range"
@@ -411,7 +484,9 @@ export default function ExportPanel({
                   max={1}
                   step={0.01}
                   value={settings.imageQuality ?? 0.95}
-                  onChange={(e) => update({ imageQuality: Number(e.target.value) })}
+                  onChange={(e) =>
+                    update({ imageQuality: Number(e.target.value) })
+                  }
                 />
               </div>
             </>
@@ -437,7 +512,11 @@ export default function ExportPanel({
           <br />
           {mode === 'video'
             ? `${settings.fps} FPS · ${settings.duration}s · .${settings.format}`
-            : `${imageMP.toFixed(2)} MP · ${settings.imageFormat === 'jpeg' ? '.jpg' : '.png'}${settings.imageFormat === 'png' ? ' (alpha)' : ''} @ ${Number(settings.captureTime ?? 0).toFixed(2)}s`}
+            : `${imageMP.toFixed(2)} MP · ${
+                settings.imageFormat === 'jpeg' ? '.jpg' : '.png'
+              }${
+                settings.imageFormat === 'png' ? ' (alpha)' : ''
+              } @ ${Number(settings.captureTime ?? 0).toFixed(2)}s`}
         </div>
         <button
           className="btn btn-primary"
@@ -449,8 +528,8 @@ export default function ExportPanel({
           {isExporting
             ? 'Memproses…'
             : mode === 'video'
-              ? 'Render Video'
-              : 'Export Image'}
+            ? 'Render Video'
+            : 'Export Image'}
         </button>
       </div>
     </div>
