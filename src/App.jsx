@@ -1,4 +1,13 @@
 import { useMemo, useState, useEffect } from 'react';
+import {
+  Clapperboard,
+  RectangleHorizontal,
+  RectangleVertical,
+  Square,
+  Smartphone,
+  Monitor,
+  Github,
+} from 'lucide-react';
 import CodeEditor from './components/CodeEditor.jsx';
 import PreviewPanel from './components/PreviewPanel.jsx';
 import ExportPanel from './components/ExportPanel.jsx';
@@ -6,6 +15,14 @@ import ProgressOverlay from './components/ProgressOverlay.jsx';
 import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
 import { ASPECTS, RESOLUTIONS } from './presets/adobeStock.js';
+
+const ASPECT_ICONS = {
+  '16:9': RectangleHorizontal,
+  '9:16': RectangleVertical,
+  '1:1': Square,
+  '4:5': Smartphone,
+  '21:9': Monitor,
+};
 
 const SAMPLE = `<!DOCTYPE html>
 <html>
@@ -69,7 +86,6 @@ export default function App() {
     transparent: false,
   });
 
-  // Reset aspect ketika ukuran resolusi diganti agar tidak konflik
   const aspectRatio = useMemo(() => ASPECTS[aspect].ratio, [aspect]);
 
   const preview = usePreviewRenderer({
@@ -80,14 +96,13 @@ export default function App() {
 
   const exporter = useVideoExporter();
 
-  // Saat settings.width/height berubah (via resolusi), sesuaikan aspect
   useEffect(() => {
-    const w = settings.width, h = settings.height;
+    const w = settings.width,
+      h = settings.height;
     const target = w > h ? '16:9' : w === h ? '1:1' : '9:16';
     setAspect(target);
   }, [settings.width, settings.height]);
 
-  // Reset currentTime bila durasi diperkecil
   useEffect(() => {
     if (currentTime > settings.duration) setCurrentTime(settings.duration);
   }, [settings.duration, currentTime]);
@@ -122,58 +137,87 @@ export default function App() {
     });
   }
 
+  function handleLoadSample() {
+    setCode(SAMPLE);
+  }
+
+  const showOverlay =
+    exporter.isRendering || exporter.outputUrl || exporter.error;
+
   return (
     <div className="app">
-      {/* Header */}
-      <div className="header">
-        <div className="brand">
-          <div className="logo">🎬</div>
-          <div>
-            Vynora <small>HTML to Video Studio</small>
+      {/* Top Bar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand">
+            <div className="brand-mark">
+              <Clapperboard size={16} strokeWidth={2.5} />
+            </div>
+            <span>Vynora</span>
+            <span className="brand-sub">Studio</span>
           </div>
         </div>
-      </div>
 
-      {/* Aspect tabs */}
-      <div className="tabs">
-        {Object.entries(ASPECTS).map(([key, a]) => (
-          <button
-            key={key}
-            className={`tab ${aspect === key ? 'active' : ''}`}
-            onClick={() => handleAspectClick(key)}
-          >{a.label}</button>
-        ))}
-      </div>
+        <div className="topbar-right">
+          {/* Aspect Ratio Segmented Control */}
+          <div className="segmented">
+            {Object.entries(ASPECTS).map(([key, a]) => {
+              const Icon = ASPECT_ICONS[key];
+              return (
+                <button
+                  key={key}
+                  className={`segmented-item ${aspect === key ? 'active' : ''}`}
+                  onClick={() => handleAspectClick(key)}
+                  title={a.label}
+                >
+                  <Icon size={13} />
+                  {a.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
 
-      <CodeEditor value={code} onChange={setCode} />
+      {/* Main Workspace */}
+      <main className="workspace">
+        <section className="col">
+          <CodeEditor
+            value={code}
+            onChange={setCode}
+            onLoadSample={handleLoadSample}
+          />
+        </section>
 
-      <PreviewPanel
-        previewCanvasRef={preview.previewCanvasRef}
-        isReady={preview.isReady}
-        error={preview.error}
-        duration={settings.duration}
-        currentTime={currentTime}
-        onScrub={handleScrub}
-        aspectRatio={aspectRatio}
-      />
+        <section className="col">
+          <PreviewPanel
+            previewCanvasRef={preview.previewCanvasRef}
+            isReady={preview.isReady}
+            error={preview.error}
+            duration={settings.duration}
+            currentTime={currentTime}
+            onScrub={handleScrub}
+            aspectRatio={aspectRatio}
+            settings={settings}
+          />
 
-      <ExportPanel
-        settings={settings}
-        onChange={setSettings}
-        onRender={handleRender}
-        isRendering={exporter.isRendering}
-      />
+          <ExportPanel
+            settings={settings}
+            onChange={setSettings}
+            onRender={handleRender}
+            isRendering={exporter.isRendering}
+          />
+        </section>
+      </main>
 
-      {(exporter.isRendering || exporter.outputUrl || exporter.error) && (
+      {/* Progress Overlay */}
+      {showOverlay && (
         <ProgressOverlay
           progress={exporter.progress}
           outputUrl={exporter.outputUrl}
           outputMeta={exporter.outputMeta}
           error={exporter.error}
-          onClose={() => {
-            // Reset state exporter dengan reload sederhana
-            window.location.reload();
-          }}
+          onClose={() => window.location.reload()}
           onCancel={exporter.cancel}
         />
       )}
