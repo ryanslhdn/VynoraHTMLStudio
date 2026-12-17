@@ -32,6 +32,8 @@ export default function ExportPanel({
   onExport,
   isExporting,
   currentTime = 0,
+  duration = 10,
+  onCaptureTimeChange,
   disabled = false,
 }) {
   const warnings = useMemo(
@@ -57,6 +59,12 @@ export default function ExportPanel({
   function handleModeClick(nextMode) {
     if (disabled || nextMode === mode) return;
     onModeChange(nextMode);
+  }
+
+  function handleCaptureTimeChange(val) {
+    const clamped = Math.max(0, Math.min(duration, Number(val) || 0));
+    update({ captureTime: clamped });
+    onCaptureTimeChange?.(clamped);
   }
 
   return (
@@ -242,18 +250,18 @@ export default function ExportPanel({
         </>
       ) : (
         <>
-          {/* Capture time */}
+          {/* Capture time — sinkron dengan preview timeline */}
           <div className="settings-section">
             <div className="settings-label">
               <Camera size={12} />
-              Capture Time (detik di animasi)
+              Capture Time (Frame yang diambil)
             </div>
             <div className="settings-controls">
               <div className="stepper">
                 <button
                   className="stepper-btn"
                   onClick={() =>
-                    update({ captureTime: Math.max(0, (settings.captureTime || 0) - 0.1) })
+                    handleCaptureTimeChange((settings.captureTime ?? 0) - 0.1)
                   }
                   aria-label="Kurangi waktu"
                 >
@@ -264,21 +272,14 @@ export default function ExportPanel({
                   type="number"
                   step="0.1"
                   min={0}
-                  max={settings.duration}
+                  max={duration}
                   value={settings.captureTime ?? 0}
-                  onChange={(e) =>
-                    update({ captureTime: Math.max(0, Number(e.target.value) || 0) })
-                  }
+                  onChange={(e) => handleCaptureTimeChange(e.target.value)}
                 />
                 <button
                   className="stepper-btn"
                   onClick={() =>
-                    update({
-                      captureTime: Math.min(
-                        settings.duration,
-                        (settings.captureTime || 0) + 0.1
-                      ),
-                    })
+                    handleCaptureTimeChange((settings.captureTime ?? 0) + 0.1)
                   }
                   aria-label="Tambah waktu"
                 >
@@ -287,15 +288,15 @@ export default function ExportPanel({
               </div>
               <button
                 className="btn btn-sm"
-                onClick={() => update({ captureTime: Number(currentTime.toFixed(2)) })}
-                title="Gunakan waktu preview saat ini"
+                onClick={() => handleCaptureTimeChange(currentTime)}
+                title="Samakan dengan waktu preview saat ini"
               >
                 <Camera size={12} />
-                <span className="btn-label">Pakai waktu preview</span>
+                <span className="btn-label">Sync ke preview</span>
               </button>
             </div>
             <div className="settings-hint">
-              Frame diambil pada detik ini. Cocok untuk memilih pose/komposisi terbaik.
+              Frame diambil pada detik ini. Geser timeline preview untuk melihat pose terbaik — nilainya sinkron otomatis.
             </div>
           </div>
 
@@ -324,6 +325,27 @@ export default function ExportPanel({
                 ? 'PNG transparan tanpa background — sesuai aturan Transparent PNG Adobe Stock.'
                 : 'JPEG tanpa transparansi — sesuai aturan Images (JPEG) Adobe Stock.'}
             </div>
+
+            {settings.imageFormat === 'png' && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginTop: 10,
+                  fontSize: 11.5,
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.removeSolidBg ?? true}
+                  onChange={(e) => update({ removeSolidBg: e.target.checked })}
+                />
+                Hapus background solid otomatis (Chroma Key)
+              </label>
+            )}
           </div>
 
           {/* Image resolution */}
@@ -415,7 +437,7 @@ export default function ExportPanel({
           <br />
           {mode === 'video'
             ? `${settings.fps} FPS · ${settings.duration}s · .${settings.format}`
-            : `${imageMP.toFixed(2)} MP · ${settings.imageFormat === 'jpeg' ? '.jpg' : '.png'}${settings.imageFormat === 'png' ? ' (alpha)' : ''}`}
+            : `${imageMP.toFixed(2)} MP · ${settings.imageFormat === 'jpeg' ? '.jpg' : '.png'}${settings.imageFormat === 'png' ? ' (alpha)' : ''} @ ${Number(settings.captureTime ?? 0).toFixed(2)}s`}
         </div>
         <button
           className="btn btn-primary"
