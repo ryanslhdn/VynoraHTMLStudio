@@ -5,7 +5,7 @@ export function useImageExporter() {
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState({
     current: 0,
-    total: 3,
+    total: 0,
     phase: 'idle',
   });
   const [outputUrl, setOutputUrl] = useState(null);
@@ -28,7 +28,7 @@ export function useImageExporter() {
     isExportingRef.current = false;
     cancelRef.current = false;
     setIsExporting(false);
-    setProgress({ current: 0, total: 3, phase: 'idle' });
+    setProgress({ current: 0, total: 0, phase: 'idle' });
     setOutputUrl(null);
     setOutputMeta(null);
     setError(null);
@@ -49,6 +49,7 @@ export function useImageExporter() {
       transparent,
       captureTime,
       bgColor,
+      removeBackground,
     } = opts;
 
     if (!code?.trim()) {
@@ -78,6 +79,8 @@ export function useImageExporter() {
         transparent,
         captureTime,
         bgColor,
+        removeBackground,
+        fps: 60,
         onProgress: (p) => setProgress(p),
         isCancelled: () => cancelRef.current,
       });
@@ -98,7 +101,11 @@ export function useImageExporter() {
 
       setOutputUrl(url);
       setOutputMeta({ ...meta, filename });
-      setProgress({ current: 3, total: 3, phase: 'done' });
+      setProgress((prev) => ({
+        current: prev.total,
+        total: prev.total,
+        phase: 'done',
+      }));
     } catch (e) {
       console.error('[vynora] Image export error:', e);
       setError(e?.message || String(e));
