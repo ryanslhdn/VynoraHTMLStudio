@@ -7,34 +7,30 @@ import {
 } from 'mediabunny';
 import { suggestBitrate } from './codecSupport.js';
 
-/**
- * Factory encoder. Mengembalikan objek:
- *   { addFrame(canvas, tSec, durSec), finalize() -> Blob, abort() }
- *
- * - format 'mp4'  → codec avc (H.264) — tidak mendukung alpha.
- * - format 'webm' → codec vp9 (mendukung alpha untuk transparent).
- */
 export async function createEncoder({ width, height, fps, format, transparent }) {
   if (transparent && format === 'mp4') {
-    throw new Error('MP4 tidak mendukung background transparan. Gunakan .webm atau matikan Transparent.');
+    throw new Error('MP4 tidak mendukung background transparan. Gunakan .webm.');
   }
 
   const isMp4 = format === 'mp4';
   const outputFormat = isMp4 ? new Mp4OutputFormat() : new WebMOutputFormat();
   const codec = isMp4 ? 'avc' : 'vp9';
 
-  // Canvas kerja — dipakai mediabunny untuk membaca frame.
   const workCanvas = document.createElement('canvas');
   workCanvas.width = width;
   workCanvas.height = height;
   const ctx = workCanvas.getContext('2d', { alpha: transparent });
 
-  const source = new CanvasSource(workCanvas, {
+  const sourceOptions = {
     codec,
     bitrate: suggestBitrate(width, height, fps),
-    // Untuk VP9 + transparent, mediabunny meneruskan alpha secara otomatis
-    // asalkan canvas-nya dibuat dengan { alpha: true }.
-  });
+  };
+  // Dukungan alpha WebM VP9 di mediabunny
+  if (!isMp4 && transparent) {
+    sourceOptions.alpha = true;
+  }
+
+  const source = new CanvasSource(workCanvas, sourceOptions);
 
   const output = new Output({
     format: outputFormat,
@@ -42,6 +38,8 @@ export async function createEncoder({ width, height, fps, format, transparent })
   });
   output.addVideoTrack(source);
   await output.start();
+
+  let finalized = false;
 
   return {
     async addFrame(srcCanvas, tSec, durSec) {
@@ -56,18 +54,24 @@ export async function createEncoder({ width, height, fps, format, transparent })
     },
 
     async finalize() {
+      if (finalized) throw new Error('Encoder sudah di-finalize');
+      finalized = true;
       await output.finalize();
       const mime = isMp4 ? 'video/mp4' : 'video/webm';
-      const buffer = output.target.buffer;
-      return new Blob([buffer], { type: mime });
+      return new Blob([output.target.buffer], { type: mime });
+    },
+
+    async cancel() {
+      try {
+        if (!finalized && typeof output.cancel === 'function') {
+          await output.cancel();
+        }
+      } catch {}
+      finalized = true;
     },
   };
 }
 
-/**
- * Fallback encoder dengan MediaRecorder (untuk browser tanpa WebCodecs).
- * Real-time — lebih lambat tapi kompatibel luas.
- */
 export async function createFallbackRecorder({ width, height, fps, format, transparent }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -95,15 +99,14 @@ export async function createFallbackRecorder({ width, height, fps, format, trans
   const stoppedPromise = new Promise((resolve) => {
     recorder.onstop = () => {
       stopped = true;
-      const blob = new Blob(chunks, { type: mimeType });
-      resolve(blob);
+      resolve(new Blob(chunks, { type: mimeType }));
     };
   });
 
   recorder.start();
 
   return {
-    async addFrame(srcCanvas, _tSec, _durSec) {
+    async addFrame(srcCanvas) {
       if (!transparent) {
         ctx.fillStyle = '#000';
         ctx.fillRect(0, 0, width, height);
@@ -111,12 +114,16 @@ export async function createFallbackRecorder({ width, height, fps, format, trans
         ctx.clearRect(0, 0, width, height);
       }
       ctx.drawImage(srcCanvas, 0, 0, width, height);
-      // MediaRecorder merekam real-time. Tunggu 1 frame.
       await new Promise((r) => setTimeout(r, 1000 / fps));
     },
     async finalize() {
       if (!stopped) recorder.stop();
       return stoppedPromise;
+    },
+    async cancel() {
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {}
     },
   };
 }
