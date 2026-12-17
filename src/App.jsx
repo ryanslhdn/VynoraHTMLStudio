@@ -91,7 +91,7 @@ export default function App() {
   const [code, setCode] = useState(SAMPLE);
   const [aspect, setAspect] = useState('16:9');
   const [currentTime, setCurrentTime] = useState(0);
-  const [exportMode, setExportMode] = useState('video'); // 'video' | 'image'
+  const [exportMode, setExportMode] = useState('video');
 
   const [settings, setSettings] = useState({
     // video
@@ -104,6 +104,7 @@ export default function App() {
     imageQuality: 0.95,
     captureTime: 0,
     bgColor: '#000000',
+    removeSolidBg: true,
     // shared
     resKey: 'fhd',
     width: 1920,
@@ -150,21 +151,34 @@ export default function App() {
           reset: imageExporter.reset,
         };
 
-  // Reset scrub saat resolusi berubah
-  useEffect(() => {
-    setCurrentTime(0);
-  }, [settings.width, settings.height]);
-
-  // Clamp currentTime
+  // Clamp currentTime kalau duration diperkecil
   useEffect(() => {
     if (currentTime > settings.duration) {
       setCurrentTime(settings.duration);
     }
   }, [settings.duration, currentTime]);
 
+  // Saat preview selesai re-init (ganti resolusi/aspect/code),
+  // re-scrub ke currentTime agar frame tidak kembali ke 0.
+  useEffect(() => {
+    if (preview.isReady && currentTime > 0) {
+      preview.scrubTo(currentTime);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview.isReady]);
+
   function handleScrub(t) {
     setCurrentTime(t);
     preview.scrubTo(t);
+    if (exportMode === 'image') {
+      setSettings((s) => ({ ...s, captureTime: Number(t.toFixed(2)) }));
+    }
+  }
+
+  function handleCaptureTimeChange(val) {
+    const clamped = Math.max(0, Math.min(settings.duration, Number(val) || 0));
+    setCurrentTime(clamped);
+    preview.scrubTo(clamped);
   }
 
   function handleAspectClick(key) {
@@ -219,14 +233,17 @@ export default function App() {
         : DEFAULT_IMAGE_RES_BY_ASPECT;
     const targetKey = defaultMap[aspect];
     const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
-    if (target) {
-      setSettings((s) => ({
-        ...s,
-        resKey: target.key,
-        width: target.width,
-        height: target.height,
-      }));
-    }
+
+    setSettings((s) => ({
+      ...s,
+      ...(target
+        ? { resKey: target.key, width: target.width, height: target.height }
+        : {}),
+      // FIX BUG #1: saat masuk image mode, sinkronkan captureTime ke currentTime
+      ...(nextMode === 'image'
+        ? { captureTime: Number(currentTime.toFixed(2)) }
+        : {}),
+    }));
   }
 
   function handleExport() {
@@ -246,11 +263,12 @@ export default function App() {
         code,
         width: settings.width,
         height: settings.height,
-        format: settings.imageFormat, // 'png' | 'jpeg'
+        format: settings.imageFormat,
         quality: settings.imageQuality,
-        transparent: isPng, // PNG selalu transparan (sesuai Adobe Transparent PNG)
-        captureTime: settings.captureTime ?? 0,
+        transparent: isPng,
+        captureTime: settings.captureTime ?? currentTime,
         bgColor: settings.bgColor,
+        removeBackground: isPng && (settings.removeSolidBg ?? true),
       });
     }
   }
@@ -258,6 +276,9 @@ export default function App() {
   function handleLoadSample() {
     setCode(SAMPLE);
     setCurrentTime(0);
+    if (exportMode === 'image') {
+      setSettings((s) => ({ ...s, captureTime: 0 }));
+    }
   }
 
   return (
@@ -323,6 +344,8 @@ export default function App() {
             onExport={handleExport}
             isExporting={activeExporter.isBusy}
             currentTime={currentTime}
+            duration={settings.duration}
+            onCaptureTimeChange={handleCaptureTimeChange}
             disabled={showOverlay}
           />
         </section>
