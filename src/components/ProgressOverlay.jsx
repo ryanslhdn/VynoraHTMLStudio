@@ -8,35 +8,60 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '../utils/format.js';
 
+/**
+ * Overlay modal untuk menampilkan proses export (video / image).
+ *
+ * Props:
+ * - mode: 'video' | 'image'
+ * - progress: { current, total, phase }
+ * - outputUrl: string | null
+ * - outputMeta: object | null
+ * - error: string | null
+ * - onClose: () => void
+ * - onCancel: () => void
+ */
 export default function ProgressOverlay({
   mode = 'video',
-  progress,
-  outputUrl,
-  outputMeta,
-  error,
+  progress = { current: 0, total: 0, phase: 'idle' },
+  outputUrl = null,
+  outputMeta = null,
+  error = null,
   onClose,
   onCancel,
 }) {
-  const pct = progress.total
-    ? Math.round((progress.current / progress.total) * 100)
-    : 0;
+  const pct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.current / progress.total) * 100))
+      : 0;
 
   const phaseLabel =
     {
-      init: 'Menyiapkan…',
+      init: 'Menyiapkan proses…',
       'loading-iframe': 'Memuat kode HTML…',
-      encoding: mode === 'image' ? 'Mengode gambar…' : `Merender frame ${progress.current}/${progress.total}`,
+      simulating: `Mensimulasikan animasi (${progress.current}/${progress.total} frame)`,
       capturing: 'Mengambil frame…',
+      encoding:
+        mode === 'image'
+          ? 'Mengode gambar…'
+          : `Merender frame ${progress.current}/${progress.total}`,
       finalizing: 'Menyelesaikan file…',
       done: 'Selesai!',
-    }[progress.phase] || '';
+    }[progress.phase] || 'Memproses…';
 
   const isImage = outputMeta?.type === 'image' || mode === 'image';
 
+  const canDismiss = Boolean(error || outputUrl);
+
   return (
-    <div className="overlay" onClick={error || outputUrl ? onClose : undefined}>
+    <div
+      className="overlay"
+      onClick={canDismiss ? onClose : undefined}
+      role="dialog"
+      aria-modal="true"
+    >
       <div className="overlay-card" onClick={(e) => e.stopPropagation()}>
         {error ? (
+          /* ===== ERROR STATE ===== */
           <>
             <div className="overlay-icon danger">
               <XCircle size={24} />
@@ -50,7 +75,8 @@ export default function ProgressOverlay({
               </button>
             </div>
           </>
-        ) : outputUrl ? (
+        ) : outputUrl && outputMeta ? (
+          /* ===== SUCCESS STATE ===== */
           <>
             <div className="overlay-icon success">
               <CheckCircle2 size={24} />
@@ -58,35 +84,52 @@ export default function ProgressOverlay({
             <h3 className="overlay-title">
               {isImage ? 'Gambar Siap' : 'Video Siap'}
             </h3>
-            <p className="overlay-subtitle">File siap diunduh</p>
+            <p className="overlay-subtitle">
+              {isImage
+                ? 'File gambar siap diunduh dan diunggah ke Adobe Stock'
+                : 'File video siap diunduh dan diunggah ke Adobe Stock'}
+            </p>
 
             <div className="overlay-meta">
               <span className="meta-chip">
                 {outputMeta.width}×{outputMeta.height}
               </span>
+
               {isImage ? (
                 <>
-                  <span className="meta-chip">
-                    {outputMeta.mp?.toFixed(2)} MP
-                  </span>
+                  {typeof outputMeta.mp === 'number' && (
+                    <span className="meta-chip">
+                      {outputMeta.mp.toFixed(2)} MP
+                    </span>
+                  )}
                   <span className="meta-chip">
                     .{outputMeta.format === 'jpeg' ? 'jpg' : 'png'}
                   </span>
                   {outputMeta.transparent && (
                     <span className="meta-chip">Transparent</span>
                   )}
-                  <span className="meta-chip">
-                    t={Number(outputMeta.captureTime || 0).toFixed(2)}s
-                  </span>
+                  {typeof outputMeta.captureTime === 'number' && (
+                    <span className="meta-chip">
+                      t={outputMeta.captureTime.toFixed(2)}s
+                    </span>
+                  )}
                 </>
               ) : (
                 <>
                   <span className="meta-chip">{outputMeta.fps} FPS</span>
                   <span className="meta-chip">{outputMeta.duration}s</span>
                   <span className="meta-chip">.{outputMeta.format}</span>
+                  {outputMeta.transparent && (
+                    <span className="meta-chip">Alpha</span>
+                  )}
                 </>
               )}
-              <span className="meta-chip">{formatBytes(outputMeta.size)}</span>
+
+              {typeof outputMeta.size === 'number' && (
+                <span className="meta-chip">
+                  {formatBytes(outputMeta.size)}
+                </span>
+              )}
             </div>
 
             {outputMeta.usedFallback && (
@@ -114,7 +157,7 @@ export default function ProgressOverlay({
               <a
                 className="download-btn"
                 href={outputUrl}
-                download={outputMeta.filename}
+                download={outputMeta.filename || 'vynora-output'}
               >
                 <Download size={14} />
                 Download
@@ -122,6 +165,7 @@ export default function ProgressOverlay({
             </div>
           </>
         ) : (
+          /* ===== PROGRESS STATE ===== */
           <>
             <div className="overlay-icon">
               <Loader2 size={24} className="spinner" />
@@ -132,12 +176,15 @@ export default function ProgressOverlay({
             <p className="overlay-subtitle">{phaseLabel}</p>
 
             <div className="progress-bar">
-              <div className="progress-fill" style={{ width: `${pct}%` }} />
+              <div
+                className="progress-fill"
+                style={{ width: `${pct}%` }}
+              />
             </div>
             <div className="progress-meta">
               <span>{pct}%</span>
               <span>
-                {progress.current} / {progress.total}
+                {progress.current} / {progress.total || '—'}
               </span>
             </div>
 
