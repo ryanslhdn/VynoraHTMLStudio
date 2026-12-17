@@ -49,7 +49,8 @@ export function useImageExporter() {
       transparent,
       captureTime,
       bgColor,
-      removeBackground,
+      skipBackground = true,
+      removeBackground = false,
     } = opts;
 
     if (!code?.trim()) {
@@ -79,6 +80,7 @@ export function useImageExporter() {
         transparent,
         captureTime,
         bgColor,
+        skipBackground,
         removeBackground,
         fps: 60,
         onProgress: (p) => setProgress(p),
