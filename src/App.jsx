@@ -243,6 +243,7 @@ export default function App() {
             onScrub={handleScrub}
             aspectRatio={aspectRatio}
             settings={settings}
+            onReload={preview.reload}
           />
 
           <ExportPanel
