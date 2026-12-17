@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   Clapperboard,
   RectangleHorizontal,
@@ -11,10 +11,12 @@ import CodeEditor from './components/CodeEditor.jsx';
 import PreviewPanel from './components/PreviewPanel.jsx';
 import ExportPanel from './components/ExportPanel.jsx';
 import ProgressOverlay from './components/ProgressOverlay.jsx';
+import StockMetadataModal from './components/StockMetadataModal.jsx';
 import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
 import { useImageExporter } from './hooks/useImageExporter.js';
-import { ASPECTS, ALL_RESOLUTIONS } from './presets/adobeStock.js';
+import { useLocalDraft } from './hooks/useLocalDraft.js';
+import { ASPECTS, ALL_RESOLUTIONS, RESOLUTIONS, IMAGE_RESOLUTIONS } from './presets/adobeStock.js';
 
 const ASPECT_ICONS = {
   '16:9': RectangleHorizontal,
@@ -87,37 +89,61 @@ requestAnimationFrame(draw);
 </body>
 </html>`;
 
+const DEFAULT_SETTINGS = {
+  duration: 10,
+  fps: 60,
+  format: 'mp4',
+  transparent: false,
+  imageFormat: 'png',
+  imageQuality: 0.95,
+  captureTime: 0,
+  bgColor: '#000000',
+  skipSolidBg: true,
+  chromaKeyBg: false,
+  resKey: 'fhd',
+  width: 1920,
+  height: 1080,
+  seed: 123456789,
+};
+
+function triggerDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export default function App() {
-  const [code, setCode] = useState(SAMPLE);
-  const [aspect, setAspect] = useState('16:9');
+  const { draft, save, clear } = useLocalDraft();
+
+  const [code, setCode] = useState(draft?.code || SAMPLE);
+  const [aspect, setAspect] = useState(draft?.aspect || '16:9');
   const [currentTime, setCurrentTime] = useState(0);
-  const [exportMode, setExportMode] = useState('video');
-
+  const [exportMode, setExportMode] = useState(draft?.exportMode || 'video');
   const [settings, setSettings] = useState({
-    // video
-    duration: 10,
-    fps: 60,
-    format: 'mp4',
-    transparent: false,
-    // image
-    imageFormat: 'png',
-    imageQuality: 0.95,
-    captureTime: 0,
-    bgColor: '#000000',
-    skipSolidBg: true,
-    chromaKeyBg: false,
-    // shared
-    resKey: 'fhd',
-    width: 1920,
-    height: 1080,
+    ...DEFAULT_SETTINGS,
+    ...(draft?.settings || {}),
   });
+  const [metadataOpen, setMetadataOpen] = useState(false);
+  const [batchState, setBatchState] = useState(null); // { active, index, total, label }
 
-  const aspectRatio = useMemo(() => ASPECTS[aspect].ratio, [aspect]);
+  const aspectRatio = useMemo(() => ASPECTS[aspect]?.ratio || 16 / 9, [aspect]);
+
+  // Auto-save draft (debounced 400ms)
+  useEffect(() => {
+    const id = setTimeout(() => {
+      save({ code, aspect, exportMode, settings });
+    }, 400);
+    return () => clearTimeout(id);
+  }, [code, aspect, exportMode, settings, save]);
 
   const preview = usePreviewRenderer({
     code,
     width: settings.width,
     height: settings.height,
+    seed: settings.seed ?? 1,
   });
 
   const videoExporter = useVideoExporter();
@@ -159,8 +185,7 @@ export default function App() {
     }
   }, [settings.duration, currentTime]);
 
-  // Saat preview selesai re-init (ganti resolusi/aspect/code),
-  // re-scrub ke currentTime agar frame tidak kembali ke 0.
+  // Re-scrub saat preview siap / re-init
   useEffect(() => {
     if (preview.isReady && currentTime > 0) {
       preview.scrubTo(currentTime);
@@ -168,13 +193,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview.isReady]);
 
-  function handleScrub(t) {
+  const handleScrub = useCallback((t) => {
     setCurrentTime(t);
     preview.scrubTo(t);
     if (exportMode === 'image') {
       setSettings((s) => ({ ...s, captureTime: Number(t.toFixed(2)) }));
     }
-  }
+  }, [preview, exportMode]);
 
   function handleCaptureTimeChange(val) {
     const clamped = Math.max(0, Math.min(settings.duration, Number(val) || 0));
@@ -216,8 +241,7 @@ export default function App() {
 
     if (resolutionChanged) {
       const res = ALL_RESOLUTIONS.find(
-        (r) =>
-          r.width === nextSettings.width && r.height === nextSettings.height
+        (r) => r.width === nextSettings.width && r.height === nextSettings.height
       );
       if (res && res.aspect !== aspect) {
         setAspect(res.aspect);
@@ -241,7 +265,6 @@ export default function App() {
       ...(target
         ? { resKey: target.key, width: target.width, height: target.height }
         : {}),
-      // Saat masuk image mode, sinkronkan captureTime ke currentTime
       ...(nextMode === 'image'
         ? { captureTime: Number(currentTime.toFixed(2)) }
         : {}),
@@ -258,6 +281,7 @@ export default function App() {
         duration: settings.duration,
         format: settings.format,
         transparent: settings.transparent,
+        seed: settings.seed ?? 1,
       });
     } else {
       const isPng = settings.imageFormat === 'png';
@@ -272,8 +296,95 @@ export default function App() {
         bgColor: settings.bgColor,
         skipBackground: isPng && (settings.skipSolidBg ?? true),
         removeBackground: isPng && (settings.chromaKeyBg ?? false),
+        seed: settings.seed ?? 1,
       });
     }
+  }
+
+  // Quick Snapshot PNG pada resolusi saat ini (kalau image MP < 4, pakai resolusi video)
+  async function handleQuickSnapshot(atTime) {
+    if (videoExporter.isRendering || imageExporter.isExporting) return;
+    const isPng = true;
+    await imageExporter.exportImage({
+      code,
+      width: settings.width,
+      height: settings.height,
+      format: 'png',
+      quality: 1,
+      transparent: true,
+      captureTime: Number((atTime ?? currentTime).toFixed(2)),
+      bgColor: settings.bgColor,
+      skipBackground: settings.skipSolidBg ?? true,
+      removeBackground: settings.chromaKeyBg ?? false,
+      seed: settings.seed ?? 1,
+    });
+  }
+
+  // Batch export: MP4 (video), WebM (video), PNG (4MP), JPEG (4MP)
+  async function handleBatchExport() {
+    if (videoExporter.isRendering || imageExporter.isExporting) return;
+
+    const jobs = [
+      { type: 'video', format: 'mp4', transparent: false, label: 'MP4' },
+      { type: 'video', format: 'webm', transparent: false, label: 'WebM' },
+      {
+        type: 'image', format: 'png', transparent: true, label: 'PNG Transparent',
+        width: 2720, height: 1530,
+      },
+      {
+        type: 'image', format: 'jpeg', transparent: false, label: 'JPEG',
+        width: 2720, height: 1530,
+      },
+    ];
+
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      setBatchState({
+        active: true,
+        index: i + 1,
+        total: jobs.length,
+        label: job.label,
+      });
+
+      let result = null;
+      if (job.type === 'video') {
+        result = await videoExporter.render({
+          code,
+          width: settings.width,
+          height: settings.height,
+          fps: settings.fps,
+          duration: settings.duration,
+          format: job.format,
+          transparent: job.transparent,
+          seed: settings.seed ?? 1,
+        });
+      } else {
+        result = await imageExporter.exportImage({
+          code,
+          width: job.width || settings.width,
+          height: job.height || settings.height,
+          format: job.format,
+          quality: settings.imageQuality,
+          transparent: job.transparent,
+          captureTime: settings.captureTime ?? currentTime,
+          bgColor: settings.bgColor,
+          skipBackground: job.transparent && (settings.skipSolidBg ?? true),
+          removeBackground: job.transparent && (settings.chromaKeyBg ?? false),
+          seed: settings.seed ?? 1,
+        });
+      }
+
+      if (result?.blob && result?.meta?.filename) {
+        const url = URL.createObjectURL(result.blob);
+        triggerDownload(url, result.meta.filename);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+    }
+
+    setBatchState(null);
+    // Tutup overlay hasil export terakhir agar tidak menumpuk
+    videoExporter.reset();
+    imageExporter.reset();
   }
 
   function handleLoadSample() {
@@ -337,6 +448,8 @@ export default function App() {
             aspectRatio={aspectRatio}
             settings={settings}
             onReload={preview.reload}
+            onQuickSnapshot={handleQuickSnapshot}
+            isExporting={activeExporter.isBusy}
           />
 
           <ExportPanel
@@ -345,16 +458,41 @@ export default function App() {
             settings={settings}
             onChange={handleSettingsChange}
             onExport={handleExport}
+            onBatchExport={handleBatchExport}
+            onOpenMetadata={() => setMetadataOpen(true)}
+            onSeedChange={() => {}}
             isExporting={activeExporter.isBusy}
             currentTime={currentTime}
             duration={settings.duration}
             onCaptureTimeChange={handleCaptureTimeChange}
-            disabled={showOverlay}
+            disabled={showOverlay || !!batchState}
           />
         </section>
       </main>
 
-      {showOverlay && (
+      {/* Batch progress pill */}
+      {batchState?.active && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            borderRadius: 999,
+            padding: '8px 16px',
+            fontSize: 12,
+            color: 'var(--text)',
+            zIndex: 900,
+            boxShadow: 'var(--shadow-lg)',
+          }}
+        >
+          📦 Batch Export {batchState.index}/{batchState.total}: {batchState.label}
+        </div>
+      )}
+
+      {showOverlay && !batchState?.active && (
         <ProgressOverlay
           mode={exportMode}
           progress={activeExporter.progress}
@@ -365,6 +503,14 @@ export default function App() {
           onCancel={activeExporter.cancel}
         />
       )}
+
+      <StockMetadataModal
+        open={metadataOpen}
+        onClose={() => setMetadataOpen(false)}
+        code={code}
+        settings={settings}
+        mode={exportMode}
+      />
     </div>
   );
 }
