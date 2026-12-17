@@ -62,7 +62,7 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
               marginLeft: 4,
             }}
           >
-            {lineCountDisplay} lines
+            {lineCountDisplay}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -73,7 +73,7 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
               title="Muat contoh kode"
             >
               <Sparkles size={13} />
-              Sample
+              <span className="btn-label">Sample</span>
             </button>
           )}
           <button
@@ -82,7 +82,9 @@ export default function CodeEditor({ value, onChange, onLoadSample }) {
             title="Tempel dari clipboard"
           >
             {pasteSuccess ? <Check size={13} /> : <ClipboardPaste size={13} />}
-            {pasteSuccess ? 'Tersimpan' : 'Paste'}
+            <span className="btn-label">
+              {pasteSuccess ? 'Tersimpan' : 'Paste'}
+            </span>
           </button>
           <button
             className="btn btn-sm btn-icon"
