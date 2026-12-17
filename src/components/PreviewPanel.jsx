@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Play, Pause, RotateCcw } from 'lucide-react';
+import { Play, Pause, RotateCcw, RefreshCw, AlertTriangle } from 'lucide-react';
 import { formatTimecode } from '../utils/format.js';
 
 export default function PreviewPanel({
@@ -11,24 +11,23 @@ export default function PreviewPanel({
   onScrub,
   aspectRatio,
   settings,
+  onReload,
 }) {
   const [playing, setPlaying] = useState(false);
 
-  // FIX BUG #6: kalau isReady false (iframe baru loading karena aspect/resolution
-  // berubah), stop playback agar timeline tidak jalan sendiri.
   useEffect(() => {
     if (!isReady) setPlaying(false);
   }, [isReady]);
 
   useEffect(() => {
     if (!playing) return;
-    if (!isReady) return; // FIX BUG #6
+    if (!isReady) return;
     if (duration <= 0) return;
 
     let raf;
     let cancelled = false;
     const startWall = performance.now();
-    const startT = currentTime; // capture initial time
+    const startT = currentTime;
 
     const loop = () => {
       if (cancelled) return;
@@ -56,7 +55,6 @@ export default function PreviewPanel({
     onScrub(0);
   }
 
-  // FIX BUG #5: user drag slider → pause playback dulu
   function handleSliderChange(e) {
     if (playing) setPlaying(false);
     onScrub(Number(e.target.value));
@@ -88,8 +86,17 @@ export default function PreviewPanel({
             )}
           </div>
           {error && (
-            <span style={{ color: 'var(--danger)', fontWeight: 500 }}>
-              ⚠ {error}
+            <span
+              style={{
+                color: 'var(--danger)',
+                fontWeight: 500,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <AlertTriangle size={12} />
+              {error}
             </span>
           )}
           {!isReady && !error && (
@@ -139,6 +146,16 @@ export default function PreviewPanel({
         >
           <RotateCcw size={13} />
         </button>
+
+        {onReload && (
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={onReload}
+            title="Reload preview (kalau stuck)"
+          >
+            <RefreshCw size={13} />
+          </button>
+        )}
       </div>
     </div>
   );
