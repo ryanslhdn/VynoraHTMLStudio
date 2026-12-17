@@ -5,28 +5,22 @@ import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
 /**
  * Orkestrasi render → encode → blob.
  *
- * Alur:
- *  1. Buat iframe segar berisi kode user (terisolasi dari preview).
- *  2. Tunggu iframe siap + tick pertama.
- *  3. Pilih encoder:
- *     - Utama: WebCodecs via mediabunny (cepat, 7-10x).
- *     - Fallback: MediaRecorder (kompatibel semua browser modern).
- *  4. Loop tiap frame: capture canvas user pada waktu t → encoder.addFrame().
- *  5. Finalize → dapat Blob → object URL → siap di-download.
- *
- * Mendukung cancel di tengah jalan.
+ * State machine: idle → init → loading-iframe → encoding → finalizing → done
  */
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState({
     current: 0,
     total: 0,
-    phase: 'idle', // idle | init | loading-iframe | encoding | finalizing | done
+    phase: 'idle',
   });
   const [outputUrl, setOutputUrl] = useState(null);
   const [outputMeta, setOutputMeta] = useState(null);
   const [error, setError] = useState(null);
 
+  // FIX BUG #3: ref untuk guard sync (state async, tidak bisa dipakai
+  // untuk prevent double-call dalam satu tick)
+  const isRenderingRef = useRef(false);
   const cancelRef = useRef(false);
   const objectUrlRef = useRef(null);
 
@@ -39,24 +33,23 @@ export function useVideoExporter() {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
     }
+    isRenderingRef.current = false;
+    cancelRef.current = false;
     setIsRendering(false);
     setProgress({ current: 0, total: 0, phase: 'idle' });
     setOutputUrl(null);
     setOutputMeta(null);
     setError(null);
-    cancelRef.current = false;
   }, []);
 
   const render = useCallback(async (opts) => {
-    const {
-      code,
-      width,
-      height,
-      fps,
-      duration,
-      format,
-      transparent,
-    } = opts;
+    // FIX BUG #3: guard terhadap double-render
+    if (isRenderingRef.current) {
+      console.warn('[vynora] Render sedang berlangsung, abaikan panggilan baru.');
+      return;
+    }
+
+    const { code, width, height, fps, duration, format, transparent } = opts;
 
     // === Validasi awal ===
     if (!code?.trim()) {
@@ -80,6 +73,7 @@ export function useVideoExporter() {
     setOutputUrl(null);
     setOutputMeta(null);
     setError(null);
+    isRenderingRef.current = true;
     setIsRendering(true);
     cancelRef.current = false;
 
@@ -89,7 +83,7 @@ export function useVideoExporter() {
     let runner = null;
 
     try {
-      // === 1. Siapkan iframe segar untuk export ===
+      // === 1. Siapkan iframe segar ===
       setProgress((p) => ({ ...p, phase: 'loading-iframe' }));
       runner = new IframeRunner(code, width, height);
       await runner.ready();
@@ -134,14 +128,10 @@ export function useVideoExporter() {
         if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
 
         const tSec = i / fps;
-
-        // Capture canvas user pada waktu t
         const userCanvas = runner.captureAtTime(tSec * 1000);
 
-        // Encode frame
         await encoder.addFrame(userCanvas, tSec, frameDur);
 
-        // Update progress
         setProgress({
           current: i + 1,
           total: totalFrames,
@@ -149,8 +139,6 @@ export function useVideoExporter() {
         });
 
         // Yield ke UI tiap beberapa frame agar progress bar smooth
-        // (khusus WebCodecs, encoding-nya sangat cepat, kalau tidak di-yield
-        // progress bar akan loncat dari 0% ke 100%)
         if (i % 3 === 0) {
           await new Promise((r) => setTimeout(r, 0));
         }
@@ -172,7 +160,6 @@ export function useVideoExporter() {
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
 
-      // Nama file: vynora-YYYYMMDD-HHMMSS-{res}-{fps}fps.{ext}
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');
       const stamp =
@@ -207,8 +194,9 @@ export function useVideoExporter() {
       try {
         runner?.destroy();
       } catch (destroyErr) {
-        console.warn('[vynora] Error saat destroy iframe:', destroyErr);
+        console.warn('[vynora] Error destroy iframe:', destroyErr);
       }
+      isRenderingRef.current = false;
       setIsRendering(false);
     }
   }, []);
