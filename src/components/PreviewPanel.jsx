@@ -14,13 +14,24 @@ export default function PreviewPanel({
 }) {
   const [playing, setPlaying] = useState(false);
 
+  // FIX BUG #6: kalau isReady false (iframe baru loading karena aspect/resolution
+  // berubah), stop playback agar timeline tidak jalan sendiri.
+  useEffect(() => {
+    if (!isReady) setPlaying(false);
+  }, [isReady]);
+
   useEffect(() => {
     if (!playing) return;
+    if (!isReady) return; // FIX BUG #6
+    if (duration <= 0) return;
+
     let raf;
+    let cancelled = false;
     const startWall = performance.now();
-    const startT = currentTime;
+    const startT = currentTime; // capture initial time
 
     const loop = () => {
+      if (cancelled) return;
       const elapsed = (performance.now() - startWall) / 1000;
       const t = startT + elapsed;
       if (t >= duration) {
@@ -31,14 +42,24 @@ export default function PreviewPanel({
       onScrub(t);
       raf = requestAnimationFrame(loop);
     };
+
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, duration]);
+  }, [playing, duration, isReady]);
 
   function handleReset() {
     setPlaying(false);
     onScrub(0);
+  }
+
+  // FIX BUG #5: user drag slider → pause playback dulu
+  function handleSliderChange(e) {
+    if (playing) setPlaying(false);
+    onScrub(Number(e.target.value));
   }
 
   return (
@@ -52,13 +73,16 @@ export default function PreviewPanel({
         </div>
 
         <div className="preview-status">
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <span className="status-badge">
               {settings.width}×{settings.height}
             </span>
             <span className="status-badge">{settings.fps} FPS</span>
             {settings.transparent && (
-              <span className="status-badge" style={{ color: 'var(--accent)' }}>
+              <span
+                className="status-badge"
+                style={{ color: 'var(--accent)' }}
+              >
                 Alpha
               </span>
             )}
@@ -69,7 +93,9 @@ export default function PreviewPanel({
             </span>
           )}
           {!isReady && !error && (
-            <span style={{ color: 'var(--text-muted)' }}>Menyiapkan preview…</span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              Menyiapkan preview…
+            </span>
           )}
         </div>
       </div>
@@ -81,7 +107,11 @@ export default function PreviewPanel({
           disabled={!isReady}
           aria-label={playing ? 'Pause' : 'Play'}
         >
-          {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />}
+          {playing ? (
+            <Pause size={14} fill="currentColor" />
+          ) : (
+            <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
+          )}
         </button>
 
         <input
@@ -90,13 +120,13 @@ export default function PreviewPanel({
           min={0}
           max={duration}
           step={0.01}
-          value={currentTime}
-          onChange={(e) => onScrub(Number(e.target.value))}
+          value={Math.min(currentTime, duration)}
+          onChange={handleSliderChange}
           disabled={!isReady}
         />
 
         <div className="timeline-time">
-          {formatTimecode(currentTime)}
+          {formatTimecode(Math.min(currentTime, duration))}
           <span className="sep">/</span>
           {formatTimecode(duration)}
         </div>
