@@ -1,10 +1,14 @@
-// Menjalankan kode HTML user di dalam iframe sandbox dengan rAF yang
-// di-override (deterministik) + hook transparansi native canvas.
+// Menjalankan kode HTML user di dalam iframe sandbox dengan:
+// - rAF override (deterministik per-frame)
+// - PRNG Mulberry32 untuk Math.random() (reproducible generative art)
+// - Viewport & DPR dikunci ke resolusi output
+// - Hook transparansi native (skip opaque full-canvas fill + clear per tick)
 
-function buildHook(width, height, transparent) {
+function buildHook(width, height, transparent, seed) {
   const W = Math.max(1, Math.round(width));
   const H = Math.max(1, Math.round(height));
   const T = transparent ? 'true' : 'false';
+  const S = (Number(seed) >>> 0) || 1;
 
   return `
 <script>
@@ -13,39 +17,31 @@ function buildHook(width, height, transparent) {
   window.__vynoraNow = 0;
   window.__vynoraTransparent = ${T};
 
-  // === FIX #2: Paksa ukuran viewport internal = resolusi output ===
-  // Mencegah mobile clamp innerWidth ke ~980px (bikin canvas kecil lalu blur).
+  // === Deterministic PRNG (Mulberry32) untuk Math.random() ===
+  (function () {
+    var a = ${S} >>> 0;
+    var origRandom = Math.random;
+    window.__vynoraOrigRandom = origRandom;
+    window.Math.random = function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  })();
+
+  // === Paksa viewport internal = resolusi output ===
   try {
-    Object.defineProperty(window, 'innerWidth', {
-      get: function () { return ${W}; },
-      configurable: true,
-    });
-    Object.defineProperty(window, 'innerHeight', {
-      get: function () { return ${H}; },
-      configurable: true,
-    });
-    Object.defineProperty(window, 'outerWidth', {
-      get: function () { return ${W}; },
-      configurable: true,
-    });
-    Object.defineProperty(window, 'outerHeight', {
-      get: function () { return ${H}; },
-      configurable: true,
-    });
-    Object.defineProperty(window, 'devicePixelRatio', {
-      get: function () { return 1; },
-      configurable: true,
-    });
+    Object.defineProperty(window, 'innerWidth', { get: function () { return ${W}; }, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { get: function () { return ${H}; }, configurable: true });
+    Object.defineProperty(window, 'outerWidth', { get: function () { return ${W}; }, configurable: true });
+    Object.defineProperty(window, 'outerHeight', { get: function () { return ${H}; }, configurable: true });
+    Object.defineProperty(window, 'devicePixelRatio', { get: function () { return 1; }, configurable: true });
     if (window.screen) {
       try {
-        Object.defineProperty(window.screen, 'width', {
-          get: function () { return ${W}; },
-          configurable: true,
-        });
-        Object.defineProperty(window.screen, 'height', {
-          get: function () { return ${H}; },
-          configurable: true,
-        });
+        Object.defineProperty(window.screen, 'width', { get: function () { return ${W}; }, configurable: true });
+        Object.defineProperty(window.screen, 'height', { get: function () { return ${H}; }, configurable: true });
       } catch (e) {}
     }
   } catch (e) {
@@ -60,15 +56,12 @@ function buildHook(width, height, transparent) {
   window.cancelAnimationFrame = function () {};
 
   const _startWall = Date.now();
-  window.__vynoraSetTime = function (ms) {
-    window.__vynoraNow = ms;
-  };
+  window.__vynoraSetTime = function (ms) { window.__vynoraNow = ms; };
   window.performance.now = function () { return window.__vynoraNow; };
   window.Date.now = function () { return _startWall + window.__vynoraNow; };
 
-  // === FIX #1: Patch fillRect untuk skip background penuh saat transparan ===
-  // Background seperti ctx.fillRect(0, 0, c.width, c.height) (solid/gradient/vignette)
-  // akan dilewati sehingga canvas tetap transparan native (tanpa chroma key kasar).
+  // === Patch fillRect: skip full-canvas fill HANYA JIKA OPAK (alpha >= 0.95) ===
+  // Overlay semi-transparan (vignette/fade) tetap digambar.
   try {
     if (typeof CanvasRenderingContext2D !== 'undefined') {
       const proto = CanvasRenderingContext2D.prototype;
@@ -77,12 +70,17 @@ function buildHook(width, height, transparent) {
         if (window.__vynoraTransparent) {
           const cw = this.canvas ? this.canvas.width : 0;
           const ch = this.canvas ? this.canvas.height : 0;
-          if (
-            cw > 0 && ch > 0 &&
-            Math.abs(w) >= cw * 0.95 &&
-            Math.abs(h) >= ch * 0.95
-          ) {
-            return; // skip full-canvas background fill
+          if (cw > 0 && ch > 0 && Math.abs(w) >= cw * 0.95 && Math.abs(h) >= ch * 0.95) {
+            let alpha = this.globalAlpha;
+            const fs = this.fillStyle;
+            if (typeof fs === 'string') {
+              if (fs === 'transparent') alpha = 0;
+              else {
+                const m = fs.match(/rgba?\([^)]*,\\s*([0-9.]+)\\)/i);
+                if (m) alpha *= parseFloat(m[1]);
+              }
+            }
+            if (alpha >= 0.95) return; // skip opaque background
           }
         }
         return origFillRect.apply(this, arguments);
@@ -124,15 +122,13 @@ function buildHook(width, height, transparent) {
 <\/script>`;
 }
 
-function injectHook(html, width, height, transparent) {
-  const hook = buildHook(width, height, transparent);
+function injectHook(html, width, height, transparent, seed) {
+  const hook = buildHook(width, height, transparent, seed);
   const viewportMeta =
     `<meta name="viewport" content="width=${Math.round(width)}, height=${Math.round(height)}, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">`;
   const marker = `<!-- vynora-${Date.now()}-${Math.random()} -->`;
 
   let out = html;
-
-  // Inject hook + viewport meta ke <head>
   if (/<head[^>]*>/i.test(out)) {
     out = out.replace(/<head[^>]*>/i, (m) => `${m}${viewportMeta}${hook}`);
   } else if (/<html[^>]*>/i.test(out)) {
@@ -140,7 +136,6 @@ function injectHook(html, width, height, transparent) {
   } else {
     out = `${viewportMeta}${hook}${out}`;
   }
-
   return out + marker;
 }
 
@@ -149,13 +144,15 @@ export class IframeRunner {
    * @param {string} html
    * @param {number} width
    * @param {number} height
-   * @param {{ transparent?: boolean }} [options]
+   * @param {{ transparent?: boolean, seed?: number }} [options]
    */
   constructor(html, width, height, options = {}) {
     this.width = Math.max(1, Math.round(width));
     this.height = Math.max(1, Math.round(height));
     this.transparent = !!options.transparent;
+    this.seed = (Number(options.seed) >>> 0) || 1;
     this.destroyed = false;
+    this.lastTickMs = 0;
 
     this.iframe = document.createElement('iframe');
     this.iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
@@ -163,7 +160,7 @@ export class IframeRunner {
       `position:fixed;left:-10000px;top:0;` +
       `width:${this.width}px;height:${this.height}px;` +
       `max-width:none;max-height:none;border:0;pointer-events:none;opacity:0;`;
-    this.iframe.srcdoc = injectHook(html, this.width, this.height, this.transparent);
+    this.iframe.srcdoc = injectHook(html, this.width, this.height, this.transparent, this.seed);
   }
 
   async ready() {
@@ -181,20 +178,17 @@ export class IframeRunner {
         clearTimeout(timeout);
         try {
           const win = this.iframe.contentWindow;
-          if (win?.__vynoraReady) {
-            win.__vynoraReady.then(
-              () => {
-                try { win.__vynoraTick(0); } catch {}
-                resolve();
-              },
-              () => {
-                try { win.__vynoraTick(0); } catch {}
-                resolve();
-              }
-            );
-          } else {
-            try { win?.__vynoraTick?.(0); } catch {}
+          const done = () => {
+            try {
+              win.__vynoraTick(0);
+              this.lastTickMs = 0;
+            } catch {}
             resolve();
+          };
+          if (win?.__vynoraReady) {
+            win.__vynoraReady.then(done, done);
+          } else {
+            done();
           }
         } catch (e) {
           reject(e);
@@ -212,24 +206,48 @@ export class IframeRunner {
     return doc.querySelector('canvas');
   }
 
-  /**
-   * Hanya tick ke waktu tertentu (menjalankan rAF callbacks).
-   * Tidak mengembalikan canvas — pakai getUserCanvas() setelahnya
-   * untuk menghindari double-tick.
-   */
+  /** Tick tepat ke satu waktu (tanpa double tick jika sama). */
   tickAtTime(timeMs) {
     if (this.destroyed) throw new Error('Runner sudah di-destroy');
     const win = this.iframe.contentWindow;
     if (!win?.__vynoraTick) throw new Error('Iframe belum siap');
+    if (Math.abs(timeMs - this.lastTickMs) < 0.001) return; // no double tick
     win.__vynoraTick(timeMs);
+    this.lastTickMs = timeMs;
   }
 
   /**
-   * Tick ke waktu tertentu lalu kembalikan canvas user.
-   * Jangan dipanggil dua kali pada timeMs yang sama untuk animasi stateful.
+   * Majukan animasi per-frame dari lastTickMs sampai targetMs.
+   * Aman untuk animasi stateful & physics.
    */
+  advanceTo(targetMs, fps = 60) {
+    if (this.destroyed) throw new Error('Runner sudah di-destroy');
+    const win = this.iframe.contentWindow;
+    if (!win?.__vynoraTick) throw new Error('Iframe belum siap');
+
+    if (targetMs < this.lastTickMs - 1) {
+      throw new Error('advanceTo tidak bisa mundur — recreate runner untuk seek mundur.');
+    }
+    if (Math.abs(targetMs - this.lastTickMs) < 0.001) return;
+
+    const stepMs = 1000 / Math.max(1, fps);
+    let t = this.lastTickMs + stepMs;
+    while (t < targetMs - 0.001) {
+      win.__vynoraTick(t);
+      t += stepMs;
+    }
+    win.__vynoraTick(targetMs);
+    this.lastTickMs = targetMs;
+  }
+
   captureAtTime(timeMs) {
     this.tickAtTime(timeMs);
+    const c = this.getUserCanvas();
+    if (!c) throw new Error('Kode HTML tidak memiliki <canvas>');
+    return c;
+  }
+
+  captureCurrent() {
     const c = this.getUserCanvas();
     if (!c) throw new Error('Kode HTML tidak memiliki <canvas>');
     return c;
