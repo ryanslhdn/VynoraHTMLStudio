@@ -1,6 +1,14 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Code2,
+  ClipboardPaste,
+  Trash2,
+  Sparkles,
+  Check,
+} from 'lucide-react';
 
-export default function CodeEditor({ value, onChange }) {
+export default function CodeEditor({ value, onChange, onLoadSample }) {
+  const [pasteSuccess, setPasteSuccess] = useState(false);
   const taRef = useRef(null);
 
   const lineCount = useMemo(() => {
@@ -17,6 +25,8 @@ export default function CodeEditor({ value, onChange }) {
     try {
       const text = await navigator.clipboard.readText();
       onChange(text);
+      setPasteSuccess(true);
+      setTimeout(() => setPasteSuccess(false), 1500);
     } catch {
       alert('Clipboard diblokir browser. Tempel manual dengan Ctrl/Cmd+V.');
     }
@@ -36,21 +46,62 @@ export default function CodeEditor({ value, onChange }) {
     }
   }
 
+  const lineCountDisplay = value ? value.split('\n').length : 0;
+
   return (
     <div className="card">
-      <div className="card-title">
-        <span>HTML / CSS SCRIPT</span>
-        <div className="btn-row">
-          <button className="btn" onClick={handlePaste}>📋 Paste</button>
-          <button className="btn" onClick={() => onChange('')}>🗑 Clear</button>
+      <div className="card-header">
+        <div className="card-title">
+          <Code2 size={15} className="card-title-icon" />
+          HTML / CSS / JS
+          <span
+            style={{
+              color: 'var(--text-faint)',
+              fontWeight: 400,
+              fontSize: 11,
+              marginLeft: 4,
+            }}
+          >
+            {lineCountDisplay} lines
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {onLoadSample && (
+            <button
+              className="btn btn-sm"
+              onClick={onLoadSample}
+              title="Muat contoh kode"
+            >
+              <Sparkles size={13} />
+              Sample
+            </button>
+          )}
+          <button
+            className="btn btn-sm"
+            onClick={handlePaste}
+            title="Tempel dari clipboard"
+          >
+            {pasteSuccess ? <Check size={13} /> : <ClipboardPaste size={13} />}
+            {pasteSuccess ? 'Tersimpan' : 'Paste'}
+          </button>
+          <button
+            className="btn btn-sm btn-icon"
+            onClick={() => onChange('')}
+            title="Bersihkan editor"
+            disabled={!value}
+          >
+            <Trash2 size={13} />
+          </button>
         </div>
       </div>
 
-      <div className="code-editor-wrap">
-        <div className="code-editor-lines" aria-hidden="true">{lines}</div>
+      <div className="editor-wrap">
+        <div className="editor-lines" aria-hidden="true">
+          {lines}
+        </div>
         <textarea
           ref={taRef}
-          className="code-editor"
+          className="editor-textarea"
           spellCheck={false}
           value={value}
           onChange={(e) => onChange(e.target.value)}
