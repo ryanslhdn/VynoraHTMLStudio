@@ -9,9 +9,14 @@ import {
   Plus,
   AlertTriangle,
   Sparkles,
+  Image as ImageIcon,
+  Camera,
+  Palette,
+  Layers,
 } from 'lucide-react';
 import {
   RESOLUTIONS,
+  IMAGE_RESOLUTIONS,
   FPS_OPTIONS,
   validateAdobeStock,
 } from '../presets/adobeStock.js';
@@ -20,21 +25,38 @@ import { formatBytes } from '../utils/format.js';
 const DURATION_PRESETS = [5, 10, 15, 30, 60];
 
 export default function ExportPanel({
+  mode,
+  onModeChange,
   settings,
   onChange,
-  onRender,
-  isRendering,
+  onExport,
+  isExporting,
+  currentTime = 0,
+  disabled = false,
 }) {
-  const warnings = useMemo(() => validateAdobeStock(settings), [settings]);
+  const warnings = useMemo(
+    () => validateAdobeStock({ ...settings, mode }),
+    [settings, mode]
+  );
 
-  const estimatedSize = useMemo(() => {
+  const estimatedVideoSize = useMemo(() => {
     const bytes =
       (settings.width * settings.height * settings.fps * settings.duration * 0.1) / 8;
     return formatBytes(bytes);
   }, [settings]);
 
+  const imageMP = useMemo(
+    () => (settings.width * settings.height) / 1_000_000,
+    [settings.width, settings.height]
+  );
+
   function update(patch) {
     onChange({ ...settings, ...patch });
+  }
+
+  function handleModeClick(nextMode) {
+    if (disabled || nextMode === mode) return;
+    onModeChange(nextMode);
   }
 
   return (
@@ -42,7 +64,7 @@ export default function ExportPanel({
       <div className="card-header">
         <div className="card-title">
           <Sparkles size={15} className="card-title-icon" />
-          Export Settings
+          Export Studio
         </div>
         <span
           style={{
@@ -51,160 +73,330 @@ export default function ExportPanel({
             color: 'var(--text-muted)',
           }}
         >
-          ~{estimatedSize}
+          {mode === 'video'
+            ? `~${estimatedVideoSize}`
+            : `${imageMP.toFixed(2)} MP`}
         </span>
       </div>
 
-      {/* Duration */}
-      <div className="settings-section">
-        <div className="settings-label">
-          <Clock size={12} />
-          Duration
+      {/* Mode switcher */}
+      <div className="settings-section" style={{ paddingBottom: 10 }}>
+        <div className="mode-tabs">
+          <button
+            className={`mode-tab ${mode === 'video' ? 'active' : ''}`}
+            onClick={() => handleModeClick('video')}
+            disabled={disabled}
+          >
+            <Film size={14} />
+            Video
+          </button>
+          <button
+            className={`mode-tab ${mode === 'image' ? 'active' : ''}`}
+            onClick={() => handleModeClick('image')}
+            disabled={disabled}
+          >
+            <ImageIcon size={14} />
+            Image (JPEG / PNG)
+          </button>
         </div>
-        <div className="settings-controls">
-          <div className="stepper">
-            <button
-              className="stepper-btn"
-              onClick={() => update({ duration: Math.max(1, settings.duration - 1) })}
-              aria-label="Kurangi durasi"
-            >
-              <Minus size={12} />
-            </button>
-            <input
-              className="stepper-input"
-              type="number"
-              min={1}
-              max={60}
-              value={settings.duration}
-              onChange={(e) =>
-                update({ duration: Number(e.target.value) || 1 })
-              }
-            />
-            <button
-              className="stepper-btn"
-              onClick={() => update({ duration: Math.min(60, settings.duration + 1) })}
-              aria-label="Tambah durasi"
-            >
-              <Plus size={12} />
-            </button>
-          </div>
-          <span className="stepper-unit">seconds</span>
+      </div>
 
-          <div className="pill-group" style={{ marginLeft: 'auto' }}>
-            {DURATION_PRESETS.map((d) => (
+      {mode === 'video' ? (
+        <>
+          {/* Duration */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Clock size={12} />
+              Duration
+            </div>
+            <div className="settings-controls">
+              <div className="stepper">
+                <button
+                  className="stepper-btn"
+                  onClick={() => update({ duration: Math.max(1, settings.duration - 1) })}
+                  aria-label="Kurangi durasi"
+                >
+                  <Minus size={12} />
+                </button>
+                <input
+                  className="stepper-input"
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={settings.duration}
+                  onChange={(e) => update({ duration: Number(e.target.value) || 1 })}
+                />
+                <button
+                  className="stepper-btn"
+                  onClick={() => update({ duration: Math.min(60, settings.duration + 1) })}
+                  aria-label="Tambah durasi"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+              <span className="stepper-unit">seconds</span>
+
+              <div className="pill-group" style={{ marginLeft: 'auto' }}>
+                {DURATION_PRESETS.map((d) => (
+                  <button
+                    key={d}
+                    className={`pill ${settings.duration === d ? 'active' : ''}`}
+                    onClick={() => update({ duration: d })}
+                    style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                  >
+                    {d}s
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Resolution */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Monitor size={12} />
+              Resolution
+            </div>
+            <div className="pill-group">
+              {RESOLUTIONS.map((r) => (
+                <button
+                  key={r.key}
+                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  onClick={() =>
+                    update({ resKey: r.key, width: r.width, height: r.height })
+                  }
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Frame Rate */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Film size={12} />
+              Frame Rate
+            </div>
+            <div className="pill-group">
+              {FPS_OPTIONS.map((f) => (
+                <button
+                  key={f}
+                  className={`pill ${settings.fps === f ? 'active' : ''}`}
+                  onClick={() => update({ fps: f })}
+                >
+                  {f} FPS
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Transparent */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Droplet size={12} />
+              Transparent Background
+            </div>
+            <div className="segmented">
               <button
-                key={d}
-                className={`pill ${settings.duration === d ? 'active' : ''}`}
-                onClick={() => update({ duration: d })}
-                style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                className={`segmented-item ${settings.transparent ? 'active' : ''}`}
+                onClick={() => update({ transparent: true, format: 'webm' })}
               >
-                {d}s
+                Yes
               </button>
-            ))}
+              <button
+                className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
+                onClick={() => update({ transparent: false })}
+              >
+                No
+              </button>
+            </div>
+            {settings.transparent && (
+              <div className="settings-hint">
+                Background transparan hanya didukung format .webm (VP9).
+              </div>
+            )}
           </div>
-        </div>
-      </div>
 
-      {/* Resolution */}
-      <div className="settings-section">
-        <div className="settings-label">
-          <Monitor size={12} />
-          Resolution
-        </div>
-        <div className="pill-group">
-          {RESOLUTIONS.map((r) => (
-            <button
-              key={r.key}
-              className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
-              onClick={() =>
-                update({
-                  resKey: r.key,
-                  width: r.width,
-                  height: r.height,
-                })
-              }
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Frame Rate */}
-      <div className="settings-section">
-        <div className="settings-label">
-          <Film size={12} />
-          Frame Rate
-        </div>
-        <div className="pill-group">
-          {FPS_OPTIONS.map((f) => (
-            <button
-              key={f}
-              className={`pill ${settings.fps === f ? 'active' : ''}`}
-              onClick={() => update({ fps: f })}
-            >
-              {f} FPS
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Transparent */}
-      <div className="settings-section">
-        <div className="settings-label">
-          <Droplet size={12} />
-          Transparent Background
-        </div>
-        <div className="segmented">
-          <button
-            className={`segmented-item ${settings.transparent ? 'active' : ''}`}
-            onClick={() => update({ transparent: true, format: 'webm' })}
-          >
-            Yes
-          </button>
-          <button
-            className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
-            onClick={() => update({ transparent: false })}
-          >
-            No
-          </button>
-        </div>
-        {settings.transparent && (
-          <div
-            style={{
-              marginTop: 8,
-              fontSize: 11,
-              color: 'var(--text-muted)',
-            }}
-          >
-            Background transparan hanya didukung format .webm (VP9).
+          {/* Format Video */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <FileVideo size={12} />
+              Format Video
+            </div>
+            <div className="segmented">
+              <button
+                className={`segmented-item ${settings.format === 'mp4' ? 'active' : ''}`}
+                onClick={() => update({ format: 'mp4', transparent: false })}
+              >
+                .mp4
+              </button>
+              <button
+                className={`segmented-item ${settings.format === 'webm' ? 'active' : ''}`}
+                onClick={() => update({ format: 'webm' })}
+              >
+                .webm
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+        </>
+      ) : (
+        <>
+          {/* Capture time */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Camera size={12} />
+              Capture Time (detik di animasi)
+            </div>
+            <div className="settings-controls">
+              <div className="stepper">
+                <button
+                  className="stepper-btn"
+                  onClick={() =>
+                    update({ captureTime: Math.max(0, (settings.captureTime || 0) - 0.1) })
+                  }
+                  aria-label="Kurangi waktu"
+                >
+                  <Minus size={12} />
+                </button>
+                <input
+                  className="stepper-input"
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={settings.duration}
+                  value={settings.captureTime ?? 0}
+                  onChange={(e) =>
+                    update({ captureTime: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
+                <button
+                  className="stepper-btn"
+                  onClick={() =>
+                    update({
+                      captureTime: Math.min(
+                        settings.duration,
+                        (settings.captureTime || 0) + 0.1
+                      ),
+                    })
+                  }
+                  aria-label="Tambah waktu"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+              <button
+                className="btn btn-sm"
+                onClick={() => update({ captureTime: Number(currentTime.toFixed(2)) })}
+                title="Gunakan waktu preview saat ini"
+              >
+                <Camera size={12} />
+                <span className="btn-label">Pakai waktu preview</span>
+              </button>
+            </div>
+            <div className="settings-hint">
+              Frame diambil pada detik ini. Cocok untuk memilih pose/komposisi terbaik.
+            </div>
+          </div>
 
-      {/* Format */}
-      <div className="settings-section">
-        <div className="settings-label">
-          <FileVideo size={12} />
-          Format Video
-        </div>
-        <div className="segmented">
-          <button
-            className={`segmented-item ${settings.format === 'mp4' ? 'active' : ''}`}
-            onClick={() => update({ format: 'mp4', transparent: false })}
-          >
-            .mp4
-          </button>
-          <button
-            className={`segmented-item ${settings.format === 'webm' ? 'active' : ''}`}
-            onClick={() => update({ format: 'webm' })}
-          >
-            .webm
-          </button>
-        </div>
-      </div>
+          {/* Image format */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Layers size={12} />
+              Format Gambar
+            </div>
+            <div className="segmented">
+              <button
+                className={`segmented-item ${settings.imageFormat === 'png' ? 'active' : ''}`}
+                onClick={() => update({ imageFormat: 'png' })}
+              >
+                PNG Transparan
+              </button>
+              <button
+                className={`segmented-item ${settings.imageFormat === 'jpeg' ? 'active' : ''}`}
+                onClick={() => update({ imageFormat: 'jpeg' })}
+              >
+                JPEG
+              </button>
+            </div>
+            <div className="settings-hint">
+              {settings.imageFormat === 'png'
+                ? 'PNG transparan tanpa background — sesuai aturan Transparent PNG Adobe Stock.'
+                : 'JPEG tanpa transparansi — sesuai aturan Images (JPEG) Adobe Stock.'}
+            </div>
+          </div>
 
-      {/* Warnings */}
+          {/* Image resolution */}
+          <div className="settings-section">
+            <div className="settings-label">
+              <Monitor size={12} />
+              Resolution Gambar (min 4 MP)
+            </div>
+            <div className="pill-group">
+              {IMAGE_RESOLUTIONS.map((r) => (
+                <button
+                  key={r.key}
+                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  onClick={() =>
+                    update({ resKey: r.key, width: r.width, height: r.height })
+                  }
+                  title={`${r.width}×${r.height}`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <div className="settings-hint">
+              {settings.width}×{settings.height} = {imageMP.toFixed(2)} MP
+            </div>
+          </div>
+
+          {settings.imageFormat === 'jpeg' && (
+            <>
+              <div className="settings-section">
+                <div className="settings-label">
+                  <Palette size={12} />
+                  Background Color (JPEG)
+                </div>
+                <div className="settings-controls">
+                  <input
+                    type="color"
+                    className="color-swatch"
+                    value={settings.bgColor || '#000000'}
+                    onChange={(e) => update({ bgColor: e.target.value })}
+                    aria-label="Warna background JPEG"
+                  />
+                  <input
+                    type="text"
+                    className="field"
+                    style={{ width: 100 }}
+                    value={settings.bgColor || '#000000'}
+                    onChange={(e) => update({ bgColor: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="settings-section">
+                <div className="settings-label">
+                  <Sparkles size={12} />
+                  JPEG Quality: {Math.round((settings.imageQuality ?? 0.95) * 100)}%
+                </div>
+                <input
+                  type="range"
+                  className="timeline-slider"
+                  style={{ width: '100%' }}
+                  min={0.5}
+                  max={1}
+                  step={0.01}
+                  value={settings.imageQuality ?? 0.95}
+                  onChange={(e) => update({ imageQuality: Number(e.target.value) })}
+                />
+              </div>
+            </>
+          )}
+        </>
+      )}
+
       {warnings.length > 0 && (
         <div className="warning-list">
           {warnings.map((w, i) => (
@@ -216,21 +408,27 @@ export default function ExportPanel({
         </div>
       )}
 
-      {/* Render Footer */}
+      {/* Footer */}
       <div className="render-footer">
         <div className="render-info">
           {settings.width}×{settings.height}
           <br />
-          {settings.fps} FPS · {settings.duration}s · .{settings.format}
+          {mode === 'video'
+            ? `${settings.fps} FPS · ${settings.duration}s · .${settings.format}`
+            : `${imageMP.toFixed(2)} MP · ${settings.imageFormat === 'jpeg' ? '.jpg' : '.png'}${settings.imageFormat === 'png' ? ' (alpha)' : ''}`}
         </div>
         <button
           className="btn btn-primary"
-          onClick={onRender}
-          disabled={isRendering}
+          onClick={onExport}
+          disabled={isExporting || disabled}
           style={{ minWidth: 160 }}
         >
           <Sparkles size={14} />
-          {isRendering ? 'Merender…' : 'Render Video'}
+          {isExporting
+            ? 'Memproses…'
+            : mode === 'video'
+              ? 'Render Video'
+              : 'Export Image'}
         </button>
       </div>
     </div>
