@@ -1,106 +1,206 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { IframeRunner } from '../core/IframeRunner.js';
 
-/**
- * Mengelola siklus hidup IframeRunner untuk preview.
- * - Recreate iframe ketika `code` atau `width/height` berubah
- * - Expose `reload()` untuk paksa reload manual
- * - `scrubTo(tSec)` memajukan animasi dan render ke preview canvas
- */
-export function usePreviewRenderer({ code, width, height }) {
+const PREVIEW_MAX_SIDE = 1280;
+
+function getPreviewSize(width, height) {
+  const longest = Math.max(width, height);
+  if (longest <= PREVIEW_MAX_SIDE) return { w: width, h: height };
+  const scale = PREVIEW_MAX_SIDE / longest;
+  return {
+    w: Math.max(2, Math.round(width * scale)),
+    h: Math.max(2, Math.round(height * scale)),
+  };
+}
+
+export function usePreviewRenderer({ code, width, height, seed = 1 }) {
   const runnerRef = useRef(null);
   const previewCanvasRef = useRef(null);
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState(null);
-
-  // State counter untuk force reload manual
   const [reloadToken, setReloadToken] = useState(0);
 
-  // Store latest code/width/height in refs so reload() can re-use them
-  const latestRef = useRef({ code, width, height });
-  latestRef.current = { code, width, height };
+  const latestRef = useRef({ code, width, height, seed });
+  latestRef.current = { code, width, height, seed };
 
-  // drawAtTime stabil — hanya berubah saat width/height berubah
-  const drawAtTime = useCallback(
-    (tSec) => {
-      const runner = runnerRef.current;
-      const outCanvas = previewCanvasRef.current;
-      if (!runner || !outCanvas) return;
+  const pendingSeekRef = useRef(null);
+  const reinitBusyRef = useRef(false);
+
+  const { w: pw, h: ph } = getPreviewSize(width, height);
+
+  const drawCurrent = useCallback(() => {
+    const runner = runnerRef.current;
+    const outCanvas = previewCanvasRef.current;
+    if (!runner || !outCanvas) return;
+    try {
+      const userCanvas = runner.captureCurrent();
+      if (outCanvas.width !== pw) outCanvas.width = pw;
+      if (outCanvas.height !== ph) outCanvas.height = ph;
+      const ctx = outCanvas.getContext('2d');
+      ctx.clearRect(0, 0, pw, ph);
+      ctx.drawImage(userCanvas, 0, 0, pw, ph);
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [pw, ph]);
+
+  const fastForwardAndDraw = useCallback(
+    (runner, tSec) => {
       try {
-        const userCanvas = runner.captureAtTime(tSec * 1000);
-        if (outCanvas.width !== width) outCanvas.width = width;
-        if (outCanvas.height !== height) outCanvas.height = height;
-        const ctx = outCanvas.getContext('2d');
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(userCanvas, 0, 0, width, height);
+        const targetMs = Math.max(0, tSec * 1000);
+        if (targetMs >= runner.lastTickMs - 1) {
+          runner.advanceTo(targetMs, 60);
+        } else {
+          // mundur tidak didukung advanceTo — dibatalkan oleh caller
+          return false;
+        }
+        drawCurrent();
+        return true;
       } catch (e) {
         setError(e.message);
+        return false;
       }
     },
-    [width, height]
+    [drawCurrent]
   );
 
-  // Effect utama — dijalankan saat code/width/height/reloadToken berubah
+  // Recreate runner dengan target seek (dipakai untuk scrub mundur / reload)
+  const recreateRunner = useCallback(
+    async (targetSec) => {
+      if (reinitBusyRef.current) {
+        pendingSeekRef.current = targetSec;
+        return;
+      }
+      reinitBusyRef.current = true;
+      setIsReady(false);
+      setError(null);
+
+      if (runnerRef.current) {
+        try { runnerRef.current.destroy(); } catch {}
+        runnerRef.current = null;
+      }
+
+      const { code: c, width: w, height: h, seed: s } = latestRef.current;
+      if (!c?.trim()) {
+        reinitBusyRef.current = false;
+        return;
+      }
+
+      const { w: pw2, h: ph2 } = getPreviewSize(w, h);
+      const runner = new IframeRunner(c, pw2, ph2, {
+        transparent: false,
+        seed: s,
+      });
+      runnerRef.current = runner;
+
+      try {
+        await runner.ready();
+        if (runnerRef.current !== runner) return;
+
+        const targetMs = Math.max(0, (targetSec ?? 0) * 1000);
+        if (targetMs > 0) {
+          // fast-forward untuk stateful animation
+          const steps = Math.round(targetMs / (1000 / 60));
+          for (let i = 1; i <= steps; i++) {
+            runner.tickAtTime((i / 60) * 1000);
+            if (i % 30 === 0) await new Promise((r) => setTimeout(r, 0));
+          }
+          runner.tickAtTime(targetMs);
+        }
+
+        setIsReady(true);
+        drawCurrent();
+
+        // Cek jika ada pending seek baru selama proses
+        if (pendingSeekRef.current !== null) {
+          const next = pendingSeekRef.current;
+          pendingSeekRef.current = null;
+          reinitBusyRef.current = false;
+          recreateRunner(next);
+          return;
+        }
+      } catch (e) {
+        setError(e?.message || String(e));
+      } finally {
+        reinitBusyRef.current = false;
+      }
+    },
+    [drawCurrent]
+  );
+
   useEffect(() => {
     let cancelled = false;
-    setIsReady(false);
-    setError(null);
 
-    // Destroy runner lama dengan aman
-    if (runnerRef.current) {
-      try {
-        runnerRef.current.destroy();
-      } catch {}
-      runnerRef.current = null;
-    }
+    (async () => {
+      // Destroy lama
+      if (runnerRef.current) {
+        try { runnerRef.current.destroy(); } catch {}
+        runnerRef.current = null;
+      }
 
-    if (!code?.trim()) return;
+      setIsReady(false);
+      setError(null);
 
-    // Buat runner baru — constructor tidak langsung append ke DOM,
-    // jadi aman untuk setup listener
-    const runner = new IframeRunner(code, width, height);
-    runnerRef.current = runner;
+      if (!code?.trim()) return;
 
-    runner
-      .ready()
-      .then(() => {
-        if (cancelled) return;
-        setIsReady(true);
-        try {
-          drawAtTime(0);
-        } catch (e) {
-          setError(e.message);
-        }
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        console.error('[vynora] Preview ready error:', e);
-        setError(e.message || String(e));
+      const { w, h } = getPreviewSize(width, height);
+      const runner = new IframeRunner(code, w, h, {
+        transparent: false,
+        seed,
       });
+      runnerRef.current = runner;
+
+      try {
+        await runner.ready();
+        if (cancelled || runnerRef.current !== runner) return;
+        setIsReady(true);
+        drawCurrent();
+      } catch (e) {
+        if (!cancelled) setError(e?.message || String(e));
+      }
+    })();
 
     return () => {
       cancelled = true;
-      try {
-        runner.destroy();
-      } catch {}
-      // Jangan null-kan runnerRef di sini — biarkan effect body berikutnya
-      // yang handle, atau langsung null kalau tidak ada effect body baru
-      if (runnerRef.current === runner) {
+      if (runnerRef.current) {
+        try { runnerRef.current.destroy(); } catch {}
         runnerRef.current = null;
       }
     };
-  }, [code, width, height, drawAtTime, reloadToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, width, height, seed, reloadToken]);
 
-  // Paksa reload preview — dipanggil dari tombol "Reload Preview"
+  // Scrub: maju per frame jika tSec >= lastTick, mundur = recreate + fast-forward
+  const scrubTo = useCallback(
+    (tSec) => {
+      const runner = runnerRef.current;
+      if (!runner) return;
+      const targetMs = Math.max(0, tSec * 1000);
+      if (targetMs >= runner.lastTickMs - 1) {
+        fastForwardAndDraw(runner, tSec);
+      } else {
+        // mundur — recreate dengan target
+        recreateRunner(tSec);
+      }
+    },
+    [fastForwardAndDraw, recreateRunner]
+  );
+
   const reload = useCallback(() => {
     setReloadToken((t) => t + 1);
+  }, []);
+
+  const getPreviewDimensions = useCallback(() => {
+    const { w, h } = getPreviewSize(latestRef.current.width, latestRef.current.height);
+    return { w, h };
   }, []);
 
   return {
     previewCanvasRef,
     isReady,
     error,
-    scrubTo: drawAtTime,
+    scrubTo,
     reload,
+    getPreviewDimensions,
   };
 }
