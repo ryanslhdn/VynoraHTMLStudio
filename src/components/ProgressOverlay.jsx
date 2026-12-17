@@ -1,57 +1,126 @@
+import {
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  Download,
+  X,
+  AlertTriangle,
+} from 'lucide-react';
 import { formatBytes } from '../utils/format.js';
 
 export default function ProgressOverlay({
-  progress, outputUrl, outputMeta, error, onClose, onCancel,
+  progress,
+  outputUrl,
+  outputMeta,
+  error,
+  onClose,
+  onCancel,
 }) {
   const pct = progress.total
     ? Math.round((progress.current / progress.total) * 100)
     : 0;
 
-  const phaseLabel = {
-    init: 'Menyiapkan…',
-    'loading-iframe': 'Memuat kode HTML…',
-    encoding: `Merender frame ${progress.current}/${progress.total}`,
-    finalizing: 'Menyelesaikan file video…',
-    done: 'Selesai!',
-  }[progress.phase] || '';
+  const phaseLabel =
+    {
+      init: 'Menyiapkan…',
+      'loading-iframe': 'Memuat kode HTML…',
+      encoding: `Merender frame ${progress.current}/${progress.total}`,
+      finalizing: 'Menyelesaikan file video…',
+      done: 'Selesai!',
+    }[progress.phase] || '';
 
   return (
-    <div className="overlay">
-      <div className="overlay-card">
+    <div className="overlay" onClick={error || outputUrl ? onClose : undefined}>
+      <div className="overlay-card" onClick={(e) => e.stopPropagation()}>
         {error ? (
           <>
-            <h3 style={{ color: 'var(--danger)' }}>Render gagal</h3>
-            <p>{error}</p>
-            <button className="btn" onClick={onClose}>Tutup</button>
+            <div className="overlay-icon danger">
+              <XCircle size={24} />
+            </div>
+            <h3 className="overlay-title">Render Gagal</h3>
+            <p className="overlay-subtitle">{error}</p>
+            <div className="overlay-actions">
+              <button className="btn" onClick={onClose}>
+                <X size={13} />
+                Tutup
+              </button>
+            </div>
           </>
         ) : outputUrl ? (
           <>
-            <h3>✅ Video siap</h3>
-            <p>
-              {outputMeta.width}×{outputMeta.height} · {outputMeta.fps} FPS ·{' '}
-              {outputMeta.duration}s · {formatBytes(outputMeta.size)}
-            </p>
-            <a
-              className="download-link"
-              href={outputUrl}
-              download={outputMeta.filename}
-            >
-              ⬇ Download {outputMeta.filename}
-            </a>
-            <div style={{ marginTop: 12 }}>
-              <button className="btn" onClick={onClose}>Tutup</button>
+            <div className="overlay-icon success">
+              <CheckCircle2 size={24} />
+            </div>
+            <h3 className="overlay-title">Video Siap</h3>
+            <p className="overlay-subtitle">File siap diunduh</p>
+
+            <div className="overlay-meta">
+              <span className="meta-chip">
+                {outputMeta.width}×{outputMeta.height}
+              </span>
+              <span className="meta-chip">{outputMeta.fps} FPS</span>
+              <span className="meta-chip">{outputMeta.duration}s</span>
+              <span className="meta-chip">
+                {formatBytes(outputMeta.size)}
+              </span>
+              <span className="meta-chip">.{outputMeta.format}</span>
+            </div>
+
+            {outputMeta.usedFallback && (
+              <div
+                className="warning-item"
+                style={{
+                  justifyContent: 'center',
+                  marginBottom: 16,
+                  padding: '8px 12px',
+                  background: 'var(--warning-subtle)',
+                  borderRadius: 8,
+                  border: '1px solid rgba(245, 158, 11, 0.2)',
+                }}
+              >
+                <AlertTriangle size={13} />
+                <span>Mode kompatibilitas aktif (MediaRecorder)</span>
+              </div>
+            )}
+
+            <div className="overlay-actions">
+              <button className="btn" onClick={onClose}>
+                <X size={13} />
+                Tutup
+              </button>
+              <a
+                className="download-btn"
+                href={outputUrl}
+                download={outputMeta.filename}
+              >
+                <Download size={14} />
+                Download
+              </a>
             </div>
           </>
         ) : (
           <>
-            <h3>Merender video…</h3>
-            <p>{phaseLabel}</p>
+            <div className="overlay-icon">
+              <Loader2 size={24} className="spinner" />
+            </div>
+            <h3 className="overlay-title">Merender Video</h3>
+            <p className="overlay-subtitle">{phaseLabel}</p>
+
             <div className="progress-bar">
               <div className="progress-fill" style={{ width: `${pct}%` }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+            <div className="progress-meta">
               <span>{pct}%</span>
-              <button className="btn" onClick={onCancel}>Batalkan</button>
+              <span>
+                {progress.current} / {progress.total} frames
+              </span>
+            </div>
+
+            <div className="overlay-actions">
+              <button className="btn" onClick={onCancel}>
+                <X size={13} />
+                Batalkan
+              </button>
             </div>
           </>
         )}
