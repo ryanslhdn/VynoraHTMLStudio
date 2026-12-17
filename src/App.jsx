@@ -13,7 +13,8 @@ import ExportPanel from './components/ExportPanel.jsx';
 import ProgressOverlay from './components/ProgressOverlay.jsx';
 import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
-import { ASPECTS, RESOLUTIONS } from './presets/adobeStock.js';
+import { useImageExporter } from './hooks/useImageExporter.js';
+import { ASPECTS, ALL_RESOLUTIONS } from './presets/adobeStock.js';
 
 const ASPECT_ICONS = {
   '16:9': RectangleHorizontal,
@@ -23,14 +24,20 @@ const ASPECT_ICONS = {
   '21:9': Monitor,
 };
 
-// Default resolution saat user klik aspect ratio di topbar.
-// Dipilih yang punya pixel count >= 2 MP agar langsung lolos Adobe Stock.
-const DEFAULT_RES_BY_ASPECT = {
-  '16:9': 'fhd',   // 1920x1080 = 2.07 MP
-  '9:16': 'vvert', // 1080x1920 = 2.07 MP
-  '1:1': 'vsq',    // 1440x1440 = 2.07 MP
-  '4:5': 'v45',    // 1440x1800 = 2.59 MP
-  '21:9': 'vcin',  // 2520x1080 = 2.72 MP
+const DEFAULT_VIDEO_RES_BY_ASPECT = {
+  '16:9': 'fhd',
+  '9:16': 'vvert',
+  '1:1': 'vsq',
+  '4:5': 'v45',
+  '21:9': 'vcin',
+};
+
+const DEFAULT_IMAGE_RES_BY_ASPECT = {
+  '16:9': 'img4mp_169',
+  '9:16': 'img4mp_916',
+  '1:1': 'img4mp_11',
+  '4:5': 'img45_4mp',
+  '21:9': 'img21_4mp',
 };
 
 const SAMPLE = `<!DOCTYPE html>
@@ -84,15 +91,23 @@ export default function App() {
   const [code, setCode] = useState(SAMPLE);
   const [aspect, setAspect] = useState('16:9');
   const [currentTime, setCurrentTime] = useState(0);
+  const [exportMode, setExportMode] = useState('video'); // 'video' | 'image'
 
   const [settings, setSettings] = useState({
+    // video
     duration: 10,
-    resKey: 'fhd',
-    width: 1920,
-    height: 1080,
     fps: 60,
     format: 'mp4',
     transparent: false,
+    // image
+    imageFormat: 'png',
+    imageQuality: 0.95,
+    captureTime: 0,
+    bgColor: '#000000',
+    // shared
+    resKey: 'fhd',
+    width: 1920,
+    height: 1080,
   });
 
   const aspectRatio = useMemo(() => ASPECTS[aspect].ratio, [aspect]);
@@ -103,14 +118,44 @@ export default function App() {
     height: settings.height,
   });
 
-  const exporter = useVideoExporter();
+  const videoExporter = useVideoExporter();
+  const imageExporter = useImageExporter();
 
-  // Reset scrub position saat resolusi berubah (aspect switch / resolusi baru)
+  const showOverlay =
+    videoExporter.isRendering ||
+    videoExporter.outputUrl ||
+    videoExporter.error ||
+    imageExporter.isExporting ||
+    imageExporter.outputUrl ||
+    imageExporter.error;
+
+  const activeExporter =
+    exportMode === 'video'
+      ? {
+          isBusy: videoExporter.isRendering,
+          progress: videoExporter.progress,
+          outputUrl: videoExporter.outputUrl,
+          outputMeta: videoExporter.outputMeta,
+          error: videoExporter.error,
+          cancel: videoExporter.cancel,
+          reset: videoExporter.reset,
+        }
+      : {
+          isBusy: imageExporter.isExporting,
+          progress: imageExporter.progress,
+          outputUrl: imageExporter.outputUrl,
+          outputMeta: imageExporter.outputMeta,
+          error: imageExporter.error,
+          cancel: imageExporter.cancel,
+          reset: imageExporter.reset,
+        };
+
+  // Reset scrub saat resolusi berubah
   useEffect(() => {
     setCurrentTime(0);
   }, [settings.width, settings.height]);
 
-  // Clamp currentTime kalau duration diperkecil
+  // Clamp currentTime
   useEffect(() => {
     if (currentTime > settings.duration) {
       setCurrentTime(settings.duration);
@@ -122,25 +167,21 @@ export default function App() {
     preview.scrubTo(t);
   }
 
-  // === FIX BUG #1, #2, #3 ===
   function handleAspectClick(key) {
-    // Bug #3: kalau aspect sama, jangan lakukan apapun
     if (key === aspect) return;
-
     setAspect(key);
 
-    // Bug #2: cek resolusi yang sekarang — kalau sudah cocok aspectnya,
-    // jangan ubah resolusi (biar 4K tetap 4K, bukan turun ke FHD)
-    const currentRes = RESOLUTIONS.find(
+    const currentRes = ALL_RESOLUTIONS.find(
       (r) => r.width === settings.width && r.height === settings.height
     );
-    if (currentRes && currentRes.aspect === key) {
-      return;
-    }
+    if (currentRes && currentRes.aspect === key) return;
 
-    // Pakai default mapping (bukan find() yang berisiko return HD)
-    const defaultKey = DEFAULT_RES_BY_ASPECT[key];
-    const target = RESOLUTIONS.find((r) => r.key === defaultKey);
+    const defaultMap =
+      exportMode === 'video'
+        ? DEFAULT_VIDEO_RES_BY_ASPECT
+        : DEFAULT_IMAGE_RES_BY_ASPECT;
+    const targetKey = defaultMap[key];
+    const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
     if (target) {
       setSettings((s) => ({
         ...s,
@@ -151,9 +192,6 @@ export default function App() {
     }
   }
 
-  // === FIX BUG #1 (passive direction) ===
-  // Kalau user ubah resolusi lewat ExportPanel, sinkronkan aspect sesuai
-  // resolusi. Tapi TIDAK auto-set aspect kalau tidak ada perubahan resolusi.
   function handleSettingsChange(nextSettings) {
     const resolutionChanged =
       nextSettings.width !== settings.width ||
@@ -162,7 +200,7 @@ export default function App() {
     setSettings(nextSettings);
 
     if (resolutionChanged) {
-      const res = RESOLUTIONS.find(
+      const res = ALL_RESOLUTIONS.find(
         (r) => r.width === nextSettings.width && r.height === nextSettings.height
       );
       if (res && res.aspect !== aspect) {
@@ -171,25 +209,56 @@ export default function App() {
     }
   }
 
-  function handleRender() {
-    exporter.render({
-      code,
-      width: settings.width,
-      height: settings.height,
-      fps: settings.fps,
-      duration: settings.duration,
-      format: settings.format,
-      transparent: settings.transparent,
-    });
+  function handleModeChange(nextMode) {
+    if (nextMode === exportMode || showOverlay) return;
+    setExportMode(nextMode);
+
+    const defaultMap =
+      nextMode === 'video'
+        ? DEFAULT_VIDEO_RES_BY_ASPECT
+        : DEFAULT_IMAGE_RES_BY_ASPECT;
+    const targetKey = defaultMap[aspect];
+    const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
+    if (target) {
+      setSettings((s) => ({
+        ...s,
+        resKey: target.key,
+        width: target.width,
+        height: target.height,
+      }));
+    }
+  }
+
+  function handleExport() {
+    if (exportMode === 'video') {
+      videoExporter.render({
+        code,
+        width: settings.width,
+        height: settings.height,
+        fps: settings.fps,
+        duration: settings.duration,
+        format: settings.format,
+        transparent: settings.transparent,
+      });
+    } else {
+      const isPng = settings.imageFormat === 'png';
+      imageExporter.exportImage({
+        code,
+        width: settings.width,
+        height: settings.height,
+        format: settings.imageFormat, // 'png' | 'jpeg'
+        quality: settings.imageQuality,
+        transparent: isPng, // PNG selalu transparan (sesuai Adobe Transparent PNG)
+        captureTime: settings.captureTime ?? 0,
+        bgColor: settings.bgColor,
+      });
+    }
   }
 
   function handleLoadSample() {
     setCode(SAMPLE);
     setCurrentTime(0);
   }
-
-  const showOverlay =
-    exporter.isRendering || exporter.outputUrl || exporter.error;
 
   return (
     <div className="app">
@@ -247,22 +316,27 @@ export default function App() {
           />
 
           <ExportPanel
+            mode={exportMode}
+            onModeChange={handleModeChange}
             settings={settings}
             onChange={handleSettingsChange}
-            onRender={handleRender}
-            isRendering={exporter.isRendering}
+            onExport={handleExport}
+            isExporting={activeExporter.isBusy}
+            currentTime={currentTime}
+            disabled={showOverlay}
           />
         </section>
       </main>
 
       {showOverlay && (
         <ProgressOverlay
-          progress={exporter.progress}
-          outputUrl={exporter.outputUrl}
-          outputMeta={exporter.outputMeta}
-          error={exporter.error}
-          onClose={exporter.reset}
-          onCancel={exporter.cancel}
+          mode={exportMode}
+          progress={activeExporter.progress}
+          outputUrl={activeExporter.outputUrl}
+          outputMeta={activeExporter.outputMeta}
+          error={activeExporter.error}
+          onClose={activeExporter.reset}
+          onCancel={activeExporter.cancel}
         />
       )}
     </div>
