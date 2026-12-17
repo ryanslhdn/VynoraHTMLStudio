@@ -6,7 +6,6 @@ import {
   Square,
   Smartphone,
   Monitor,
-  Github,
 } from 'lucide-react';
 import CodeEditor from './components/CodeEditor.jsx';
 import PreviewPanel from './components/PreviewPanel.jsx';
@@ -22,6 +21,16 @@ const ASPECT_ICONS = {
   '1:1': Square,
   '4:5': Smartphone,
   '21:9': Monitor,
+};
+
+// Default resolution saat user klik aspect ratio di topbar.
+// Dipilih yang punya pixel count >= 2 MP agar langsung lolos Adobe Stock.
+const DEFAULT_RES_BY_ASPECT = {
+  '16:9': 'fhd',   // 1920x1080 = 2.07 MP
+  '9:16': 'vvert', // 1080x1920 = 2.07 MP
+  '1:1': 'vsq',    // 1440x1440 = 2.07 MP
+  '4:5': 'v45',    // 1440x1800 = 2.59 MP
+  '21:9': 'vcin',  // 2520x1080 = 2.72 MP
 };
 
 const SAMPLE = `<!DOCTYPE html>
@@ -96,15 +105,16 @@ export default function App() {
 
   const exporter = useVideoExporter();
 
+  // Reset scrub position saat resolusi berubah (aspect switch / resolusi baru)
   useEffect(() => {
-    const w = settings.width,
-      h = settings.height;
-    const target = w > h ? '16:9' : w === h ? '1:1' : '9:16';
-    setAspect(target);
+    setCurrentTime(0);
   }, [settings.width, settings.height]);
 
+  // Clamp currentTime kalau duration diperkecil
   useEffect(() => {
-    if (currentTime > settings.duration) setCurrentTime(settings.duration);
+    if (currentTime > settings.duration) {
+      setCurrentTime(settings.duration);
+    }
   }, [settings.duration, currentTime]);
 
   function handleScrub(t) {
@@ -112,16 +122,52 @@ export default function App() {
     preview.scrubTo(t);
   }
 
+  // === FIX BUG #1, #2, #3 ===
   function handleAspectClick(key) {
+    // Bug #3: kalau aspect sama, jangan lakukan apapun
+    if (key === aspect) return;
+
     setAspect(key);
-    const r = RESOLUTIONS.find((x) => x.aspect === key);
-    if (r) {
+
+    // Bug #2: cek resolusi yang sekarang — kalau sudah cocok aspectnya,
+    // jangan ubah resolusi (biar 4K tetap 4K, bukan turun ke FHD)
+    const currentRes = RESOLUTIONS.find(
+      (r) => r.width === settings.width && r.height === settings.height
+    );
+    if (currentRes && currentRes.aspect === key) {
+      return;
+    }
+
+    // Pakai default mapping (bukan find() yang berisiko return HD)
+    const defaultKey = DEFAULT_RES_BY_ASPECT[key];
+    const target = RESOLUTIONS.find((r) => r.key === defaultKey);
+    if (target) {
       setSettings((s) => ({
         ...s,
-        resKey: r.key,
-        width: r.width,
-        height: r.height,
+        resKey: target.key,
+        width: target.width,
+        height: target.height,
       }));
+    }
+  }
+
+  // === FIX BUG #1 (passive direction) ===
+  // Kalau user ubah resolusi lewat ExportPanel, sinkronkan aspect sesuai
+  // resolusi. Tapi TIDAK auto-set aspect kalau tidak ada perubahan resolusi.
+  function handleSettingsChange(nextSettings) {
+    const resolutionChanged =
+      nextSettings.width !== settings.width ||
+      nextSettings.height !== settings.height;
+
+    setSettings(nextSettings);
+
+    if (resolutionChanged) {
+      const res = RESOLUTIONS.find(
+        (r) => r.width === nextSettings.width && r.height === nextSettings.height
+      );
+      if (res && res.aspect !== aspect) {
+        setAspect(res.aspect);
+      }
     }
   }
 
@@ -139,6 +185,7 @@ export default function App() {
 
   function handleLoadSample() {
     setCode(SAMPLE);
+    setCurrentTime(0);
   }
 
   const showOverlay =
@@ -146,7 +193,6 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* Top Bar */}
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand">
@@ -159,7 +205,6 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
-          {/* Aspect Ratio Segmented Control */}
           <div className="segmented">
             {Object.entries(ASPECTS).map(([key, a]) => {
               const Icon = ASPECT_ICONS[key];
@@ -179,7 +224,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Workspace */}
       <main className="workspace">
         <section className="col">
           <CodeEditor
@@ -203,14 +247,13 @@ export default function App() {
 
           <ExportPanel
             settings={settings}
-            onChange={setSettings}
+            onChange={handleSettingsChange}
             onRender={handleRender}
             isRendering={exporter.isRendering}
           />
         </section>
       </main>
 
-      {/* Progress Overlay */}
       {showOverlay && (
         <ProgressOverlay
           progress={exporter.progress}
