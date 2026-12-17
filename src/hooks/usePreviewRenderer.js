@@ -3,8 +3,9 @@ import { IframeRunner } from '../core/IframeRunner.js';
 
 /**
  * Mengelola siklus hidup IframeRunner untuk preview.
- * - Recreate iframe ketika `code` atau `resolution` berubah.
- * - `scrubTo(tSec)` memajukan animasi ke waktu t dan menyalin ke previewCanvas.
+ * - Recreate iframe ketika `code` atau `width/height` berubah
+ * - Expose `reload()` untuk paksa reload manual
+ * - `scrubTo(tSec)` memajukan animasi dan render ke preview canvas
  */
 export function usePreviewRenderer({ code, width, height }) {
   const runnerRef = useRef(null);
@@ -12,8 +13,14 @@ export function usePreviewRenderer({ code, width, height }) {
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState(null);
 
-  // FIX BUG #4: hanya set canvas size kalau benar-benar berubah,
-  // supaya tidak reset context tiap scrub (mencegah flicker).
+  // State counter untuk force reload manual
+  const [reloadToken, setReloadToken] = useState(0);
+
+  // Store latest code/width/height in refs so reload() can re-use them
+  const latestRef = useRef({ code, width, height });
+  latestRef.current = { code, width, height };
+
+  // drawAtTime stabil — hanya berubah saat width/height berubah
   const drawAtTime = useCallback(
     (tSec) => {
       const runner = runnerRef.current;
@@ -33,12 +40,13 @@ export function usePreviewRenderer({ code, width, height }) {
     [width, height]
   );
 
+  // Effect utama — dijalankan saat code/width/height/reloadToken berubah
   useEffect(() => {
     let cancelled = false;
     setIsReady(false);
     setError(null);
 
-    // Destroy runner lama sebelum buat yang baru
+    // Destroy runner lama dengan aman
     if (runnerRef.current) {
       try {
         runnerRef.current.destroy();
@@ -48,6 +56,8 @@ export function usePreviewRenderer({ code, width, height }) {
 
     if (!code?.trim()) return;
 
+    // Buat runner baru — constructor tidak langsung append ke DOM,
+    // jadi aman untuk setup listener
     const runner = new IframeRunner(code, width, height);
     runnerRef.current = runner;
 
@@ -63,7 +73,9 @@ export function usePreviewRenderer({ code, width, height }) {
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (cancelled) return;
+        console.error('[vynora] Preview ready error:', e);
+        setError(e.message || String(e));
       });
 
     return () => {
@@ -71,9 +83,24 @@ export function usePreviewRenderer({ code, width, height }) {
       try {
         runner.destroy();
       } catch {}
-      runnerRef.current = null;
+      // Jangan null-kan runnerRef di sini — biarkan effect body berikutnya
+      // yang handle, atau langsung null kalau tidak ada effect body baru
+      if (runnerRef.current === runner) {
+        runnerRef.current = null;
+      }
     };
-  }, [code, width, height, drawAtTime]);
+  }, [code, width, height, drawAtTime, reloadToken]);
 
-  return { previewCanvasRef, isReady, error, scrubTo: drawAtTime };
+  // Paksa reload preview — dipanggil dari tombol "Reload Preview"
+  const reload = useCallback(() => {
+    setReloadToken((t) => t + 1);
+  }, []);
+
+  return {
+    previewCanvasRef,
+    isReady,
+    error,
+    scrubTo: drawAtTime,
+    reload,
+  };
 }
