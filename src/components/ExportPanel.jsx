@@ -3,8 +3,6 @@ import {
   Clock,
   Monitor,
   Film,
-  Droplet,
-  FileVideo,
   Minus,
   Plus,
   AlertTriangle,
@@ -16,13 +14,12 @@ import {
   Dices,
   Package,
   FileText,
-  CheckCircle2,
 } from 'lucide-react';
 import {
   RESOLUTIONS,
   IMAGE_RESOLUTIONS,
   FPS_OPTIONS,
-  TRANSPARENT_METHODS,
+  VIDEO_FORMATS,
   validateAdobeStock,
 } from '../presets/adobeStock.js';
 import { formatBytes } from '../utils/format.js';
@@ -81,25 +78,12 @@ export default function ExportPanel({
     onSeedChange?.(nextSeed);
   }
 
-  const activeMethod = useMemo(
+  const activeVideoFormat = useMemo(
     () =>
-      TRANSPARENT_METHODS.find((m) => m.key === settings.transparentMethod) ||
-      TRANSPARENT_METHODS[0],
-    [settings.transparentMethod]
+      VIDEO_FORMATS.find((f) => f.key === settings.videoFormat) ||
+      VIDEO_FORMATS[0],
+    [settings.videoFormat]
   );
-
-  const videoOutputDesc = useMemo(() => {
-    if (!settings.transparent) {
-      return 'MP4 (H.264) · Opaque';
-    }
-    return `${activeMethod.label} · ${activeMethod.format.toUpperCase()}`;
-  }, [settings.transparent, activeMethod]);
-
-  const needsFFmpeg =
-    settings.transparent &&
-    (settings.transparentMethod === 'prores4444' ||
-      settings.transparentMethod === 'mov-png' ||
-      settings.transparentMethod === 'png-zip');
 
   return (
     <div className="card">
@@ -184,8 +168,8 @@ export default function ExportPanel({
           </button>
         </div>
         <div className="settings-hint">
-          Animasi dengan <code>Math.random()</code> jadi 100% reproducible antar
-          preview, video, dan image.
+          Animasi dengan <code>Math.random()</code> jadi konsisten antar preview,
+          video, dan image.
         </div>
       </div>
 
@@ -232,7 +216,9 @@ export default function ExportPanel({
                 {DURATION_PRESETS.map((d) => (
                   <button
                     key={d}
-                    className={`pill ${settings.duration === d ? 'active' : ''}`}
+                    className={`pill ${
+                      settings.duration === d ? 'active' : ''
+                    }`}
                     onClick={() => update({ duration: d })}
                     style={{ height: 26, padding: '0 10px', fontSize: 11 }}
                   >
@@ -252,7 +238,9 @@ export default function ExportPanel({
               {RESOLUTIONS.map((r) => (
                 <button
                   key={r.key}
-                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  className={`pill ${
+                    settings.resKey === r.key ? 'active' : ''
+                  }`}
                   onClick={() =>
                     update({
                       resKey: r.key,
@@ -285,99 +273,46 @@ export default function ExportPanel({
             </div>
           </div>
 
-          {/* Transparent */}
           <div className="settings-section">
             <div className="settings-label">
-              <Droplet size={12} />
-              Transparent Background
+              <Layers size={12} />
+              Output Video (Adobe Stock)
             </div>
-            <div className="segmented">
-              <button
-                className={`segmented-item ${settings.transparent ? 'active' : ''}`}
-                onClick={() =>
-                  update({
-                    transparent: true,
-                    transparentMethod: settings.transparentMethod || 'prores4444',
-                  })
-                }
-              >
-                Yes (True Alpha)
-              </button>
-              <button
-                className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
-                onClick={() => update({ transparent: false })}
-              >
-                No
-              </button>
-            </div>
-
-            {settings.transparent && (
-              <>
-                <div style={{ marginTop: 10 }}>
-                  <div className="settings-label" style={{ marginBottom: 8 }}>
-                    <Layers size={12} />
-                    Metode Transparan
-                  </div>
-                  <div className="pill-group">
-                    {TRANSPARENT_METHODS.map((m) => (
-                      <button
-                        key={m.key}
-                        className={`pill ${
-                          settings.transparentMethod === m.key ? 'active' : ''
-                        }`}
-                        onClick={() =>
-                          update({ transparentMethod: m.key })
-                        }
-                        title={m.desc}
-                      >
-                        {m.label}
-                        {m.adobeStock && (
-                          <CheckCircle2 size={11} />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="settings-hint" style={{ marginTop: 8 }}>
-                    {activeMethod.desc}
-                    {needsFFmpeg && (
-                      <>
-                        {' '}
-                        <strong>Proses memakai FFmpeg.wasm di browser</strong>{' '}
-                        (lebih lambat dari native, tapi menghasilkan alpha
-                        asli).
-                      </>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Format Video */}
-          <div className="settings-section">
-            <div className="settings-label">
-              <FileVideo size={12} />
-              Output Video
-            </div>
-            <div className="settings-hint" style={{ marginTop: 0 }}>
-              <strong style={{ color: 'var(--text)' }}>{videoOutputDesc}</strong>
-            </div>
-            {!settings.transparent && (
-              <div className="segmented" style={{ marginTop: 8 }}>
+            <div
+              className="pill-group"
+              style={{ flexDirection: 'column', alignItems: 'stretch' }}
+            >
+              {VIDEO_FORMATS.map((f) => (
                 <button
-                  className={`segmented-item ${settings.format !== 'mov' ? 'active' : ''}`}
-                  onClick={() => update({ format: 'mp4' })}
+                  key={f.key}
+                  className={`pill ${
+                    activeVideoFormat.key === f.key ? 'active' : ''
+                  }`}
+                  onClick={() => update({ videoFormat: f.key })}
+                  style={{
+                    height: 'auto',
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    textAlign: 'left',
+                    justifyContent: 'flex-start',
+                    whiteSpace: 'normal',
+                  }}
                 >
-                  .mp4 (H.264)
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{f.label}</div>
+                    <div style={{ fontSize: 11, opacity: 0.75, marginTop: 2 }}>
+                      {f.desc}
+                    </div>
+                  </div>
                 </button>
-                <button
-                  className={`segmented-item ${settings.format === 'mov' ? 'active' : ''}`}
-                  onClick={() => update({ format: 'mov' })}
-                >
-                  .mov (H.264)
-                </button>
-              </div>
-            )}
+              ))}
+            </div>
+            <div className="settings-hint" style={{ marginTop: 8 }}>
+              Output:{' '}
+              <strong style={{ color: 'var(--text)' }}>
+                {activeVideoFormat.label}
+              </strong>
+            </div>
           </div>
         </>
       ) : (
@@ -461,7 +396,14 @@ export default function ExportPanel({
             </div>
 
             {settings.imageFormat === 'png' && (
-              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                style={{
+                  marginTop: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
                 <label
                   style={{
                     display: 'flex',
@@ -477,7 +419,9 @@ export default function ExportPanel({
                     type="checkbox"
                     style={{ marginTop: 2 }}
                     checked={settings.skipSolidBg ?? true}
-                    onChange={(e) => update({ skipSolidBg: e.target.checked })}
+                    onChange={(e) =>
+                      update({ skipSolidBg: e.target.checked })
+                    }
                   />
                   <span>
                     <strong style={{ color: 'var(--text)' }}>
@@ -487,6 +431,7 @@ export default function ExportPanel({
                     Melewati <code>fillRect(0,0,w,h)</code> opak agar transparansi native.
                   </span>
                 </label>
+
                 <label
                   style={{
                     display: 'flex',
@@ -502,7 +447,9 @@ export default function ExportPanel({
                     type="checkbox"
                     style={{ marginTop: 2 }}
                     checked={settings.chromaKeyBg ?? false}
-                    onChange={(e) => update({ chromaKeyBg: e.target.checked })}
+                    onChange={(e) =>
+                      update({ chromaKeyBg: e.target.checked })
+                    }
                   />
                   <span>
                     Chroma Key cadangan (soft flood-fill)
@@ -523,7 +470,9 @@ export default function ExportPanel({
               {IMAGE_RESOLUTIONS.map((r) => (
                 <button
                   key={r.key}
-                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
+                  className={`pill ${
+                    settings.resKey === r.key ? 'active' : ''
+                  }`}
                   onClick={() =>
                     update({
                       resKey: r.key,
@@ -570,7 +519,8 @@ export default function ExportPanel({
               <div className="settings-section">
                 <div className="settings-label">
                   <Sparkles size={12} />
-                  JPEG Quality: {Math.round((settings.imageQuality ?? 0.95) * 100)}%
+                  JPEG Quality:{' '}
+                  {Math.round((settings.imageQuality ?? 0.95) * 100)}%
                 </div>
                 <input
                   type="range"
@@ -606,7 +556,7 @@ export default function ExportPanel({
           {settings.width}×{settings.height}
           <br />
           {mode === 'video'
-            ? `${settings.fps} FPS · ${settings.duration}s · ${videoOutputDesc}`
+            ? `${settings.fps} FPS · ${settings.duration}s · ${activeVideoFormat.label}`
             : `${imageMP.toFixed(2)} MP · ${
                 settings.imageFormat === 'jpeg' ? '.jpg' : '.png'
               }${settings.imageFormat === 'png' ? ' (alpha)' : ''} @ ${Number(
@@ -638,7 +588,7 @@ export default function ExportPanel({
               className="btn btn-sm"
               onClick={onBatchExport}
               disabled={isExporting || disabled}
-              title="Export MP4 + MOV + PNG + JPEG berurutan (auto-download)"
+              title="Export MP4 + MOV Alpha + PNG + JPEG berurutan"
             >
               <Package size={12} />
               <span className="btn-label">Batch Export (4 file)</span>
