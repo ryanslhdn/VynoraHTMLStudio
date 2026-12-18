@@ -9,9 +9,6 @@ import { suggestBitrate } from './codecSupport.js';
 const GREEN_SCREEN_COLOR = '#00FF00';
 const BLACK_COLOR = '#000000';
 
-/**
- * Native WebCodecs encoder untuk MP4 H.264 (opaque atau green screen).
- */
 export async function createEncoder({
   width,
   height,
