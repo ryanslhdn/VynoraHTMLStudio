@@ -24,7 +24,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
   latestRef.current = { code, width, height, seed, transparent };
 
   const runnerReadyRef = useRef(false);
-  const pendingSeekRef = useRef(null);
+  const pendingSeekRef = useRef(null); // { tSec, forwardOnly }
   const reinitBusyRef = useRef(false);
 
   const { w: pw, h: ph } = getPreviewSize(width, height);
@@ -45,12 +45,33 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
     }
   }, [pw, ph]);
 
+  const fastForwardAndDraw = useCallback(
+    (runner, tSec) => {
+      try {
+        const targetMs = Math.max(0, tSec * 1000);
+        if (targetMs >= runner.lastTickMs - 1) {
+          const ok = runner.advanceTo(targetMs, 60);
+          if (!ok) return false;
+        } else {
+          return false;
+        }
+        drawCurrent();
+        return true;
+      } catch (e) {
+        setError(e.message);
+        return false;
+      }
+    },
+    [drawCurrent]
+  );
+
   const recreateRunner = useCallback(
     async (targetSec) => {
       if (reinitBusyRef.current) {
-        pendingSeekRef.current = targetSec;
+        pendingSeekRef.current = { tSec: targetSec, forwardOnly: false };
         return;
       }
+
       reinitBusyRef.current = true;
       runnerReadyRef.current = false;
       setIsReady(false);
@@ -107,10 +128,23 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
       if (pendingSeekRef.current !== null) {
         const next = pendingSeekRef.current;
         pendingSeekRef.current = null;
-        recreateRunner(next);
+
+        if (
+          next.forwardOnly &&
+          runnerRef.current &&
+          runnerReadyRef.current &&
+          runnerRef.current.readyState
+        ) {
+          const targetMs = Math.max(0, next.tSec * 1000);
+          if (targetMs >= runnerRef.current.lastTickMs - 1) {
+            fastForwardAndDraw(runnerRef.current, next.tSec);
+          }
+        } else {
+          recreateRunner(next.tSec);
+        }
       }
     },
-    [drawCurrent]
+    [drawCurrent, fastForwardAndDraw]
   );
 
   useEffect(() => {
@@ -144,7 +178,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
         const pending = pendingSeekRef.current;
         if (pending !== null) {
           pendingSeekRef.current = null;
-          const targetMs = Math.max(0, pending * 1000);
+          const targetMs = Math.max(0, pending.tSec * 1000);
           if (targetMs >= runner.lastTickMs - 1) {
             try { runner.advanceTo(targetMs, 60); } catch {}
           }
@@ -166,39 +200,24 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, width, height, seed, transparent, reloadToken]);
 
-  const fastForwardAndDraw = useCallback(
-    (runner, tSec) => {
-      try {
-        const targetMs = Math.max(0, tSec * 1000);
-        if (targetMs >= runner.lastTickMs - 1) {
-          const ok = runner.advanceTo(targetMs, 60);
-          if (!ok) return false;
-        } else {
-          return false;
-        }
-        drawCurrent();
-        return true;
-      } catch (e) {
-        setError(e.message);
-        return false;
-      }
-    },
-    [drawCurrent]
-  );
-
   const scrubTo = useCallback(
-    (tSec) => {
+    (tSec, opts = {}) => {
+      const { forwardOnly = false } = opts;
       const runner = runnerRef.current;
+
       if (!runner || !runnerReadyRef.current || !runner.readyState) {
-        pendingSeekRef.current = tSec;
+        pendingSeekRef.current = { tSec, forwardOnly };
         return;
       }
+
       const targetMs = Math.max(0, tSec * 1000);
       if (targetMs >= runner.lastTickMs - 1) {
         fastForwardAndDraw(runner, tSec);
-      } else {
+      } else if (!forwardOnly) {
         recreateRunner(tSec);
       }
+      // Jika forwardOnly dan target sedikit di belakang lastTickMs (jitter rAF),
+      // abaikan — jangan recreate iframe agar tidak kedap-kedip.
     },
     [fastForwardAndDraw, recreateRunner]
   );
