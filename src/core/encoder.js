@@ -1,27 +1,16 @@
 import * as Mediabunny from 'mediabunny';
 import { suggestBitrate } from './codecSupport.js';
 
-const { Output, Mp4OutputFormat, BufferTarget, CanvasSource } = Mediabunny;
-const MovOutputFormat = Mediabunny.MovOutputFormat || null;
+const { Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget, CanvasSource } =
+  Mediabunny;
 
 const GREEN_SCREEN_COLOR = '#00FF00';
 const BLACK_COLOR = '#000000';
 
-function normalizeVideoFormat(format) {
-  const f = String(format || 'mp4').toLowerCase();
-  if (f === 'mov' || f === 'quicktime') return 'mov';
-  // mp4, webm, mpg, avi, dll → fallback aman ke mp4 H.264
-  return 'mp4';
-}
-
 /**
- * WebCodecs encoder via mediabunny.
- *
- * Format output:
- * - mp4 / mov → codec H.264 (avc), didukung Adobe Stock.
- * - H.264 tidak punya alpha channel:
- *   - Jika transparent=false → background hitam #000000.
- *   - Jika transparent=true  → background Green Screen #00FF00 (Chroma Key).
+ * Native WebCodecs encoder untuk:
+ * - MP4 H.264 opaque / green screen
+ * - WebM VP9 alpha
  */
 export async function createEncoder({
   width,
@@ -31,31 +20,35 @@ export async function createEncoder({
   transparent,
   greenScreen = false,
 }) {
-  const normalizedFormat = normalizeVideoFormat(format);
-  const isMov = normalizedFormat === 'mov';
-  const codec = 'avc'; // H.264 — preferred Adobe Stock codec
+  const isMp4 = format === 'mp4';
+  const isWebm = format === 'webm';
 
-  let outputFormat;
-  if (isMov && MovOutputFormat) {
-    outputFormat = new MovOutputFormat();
-  } else {
-    // MP4 container (ISOBMFF). MOV & MP4 berbagi basis container yang sama.
-    outputFormat = new Mp4OutputFormat();
+  if (!isMp4 && !isWebm) {
+    throw new Error(`Format native tidak didukung: ${format}`);
   }
+
+  const useAlpha = isWebm && !!transparent && !greenScreen;
+  const codec = isMp4 ? 'avc' : 'vp9';
 
   const workCanvas = document.createElement('canvas');
   workCanvas.width = width;
   workCanvas.height = height;
-  const ctx = workCanvas.getContext('2d', { alpha: false });
+  const ctx = workCanvas.getContext('2d', { alpha: useAlpha });
 
   if (!ctx) {
     throw new Error('Gagal membuat 2D context untuk encoder.');
   }
 
-  const source = new CanvasSource(workCanvas, {
+  const sourceOptions = {
     codec,
     bitrate: suggestBitrate(width, height, fps),
-  });
+  };
+  if (useAlpha) {
+    sourceOptions.alpha = true;
+  }
+
+  const source = new CanvasSource(workCanvas, sourceOptions);
+  const outputFormat = isMp4 ? new Mp4OutputFormat() : new WebMOutputFormat();
 
   const output = new Output({
     format: outputFormat,
@@ -68,13 +61,15 @@ export async function createEncoder({
 
   return {
     async addFrame(srcCanvas, tSec, durSec) {
-      // H.264 tidak punya alpha → selalu fill solid background dulu.
       if (greenScreen) {
         ctx.fillStyle = GREEN_SCREEN_COLOR;
-      } else {
+        ctx.fillRect(0, 0, width, height);
+      } else if (!transparent) {
         ctx.fillStyle = BLACK_COLOR;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        ctx.clearRect(0, 0, width, height);
       }
-      ctx.fillRect(0, 0, width, height);
 
       ctx.drawImage(srcCanvas, 0, 0, width, height);
       await source.add(tSec, durSec);
@@ -84,7 +79,7 @@ export async function createEncoder({
       if (finalized) throw new Error('Encoder sudah di-finalize');
       finalized = true;
       await output.finalize();
-      const mime = isMov ? 'video/quicktime' : 'video/mp4';
+      const mime = isMp4 ? 'video/mp4' : 'video/webm';
       return new Blob([output.target.buffer], { type: mime });
     },
 
@@ -99,10 +94,6 @@ export async function createEncoder({
   };
 }
 
-/**
- * Fallback encoder via MediaRecorder (jika WebCodecs tidak tersedia).
- * Hanya mendukung MP4/MOV dengan H.264.
- */
 export async function createFallbackRecorder({
   width,
   height,
@@ -111,13 +102,13 @@ export async function createFallbackRecorder({
   transparent,
   greenScreen = false,
 }) {
-  const normalizedFormat = normalizeVideoFormat(format);
-  const isMov = normalizedFormat === 'mov';
+  const isMp4 = format === 'mp4';
+  const useAlpha = !greenScreen && !!transparent && format === 'webm';
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: useAlpha });
 
   if (!ctx) {
     throw new Error('Gagal membuat 2D context untuk recorder.');
@@ -125,21 +116,21 @@ export async function createFallbackRecorder({
 
   const stream = canvas.captureStream(fps);
 
-  const mimeCandidates = [
-    'video/mp4;codecs=h264',
-    'video/mp4;codecs=avc1.42E01E',
-    'video/mp4',
-  ];
+  const mimeCandidates = isMp4
+    ? [
+        'video/mp4;codecs=h264',
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+      ]
+    : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
 
-  const mimeType = mimeCandidates.find((m) =>
-    typeof MediaRecorder !== 'undefined' &&
-    MediaRecorder.isTypeSupported(m)
+  const mimeType = mimeCandidates.find(
+    (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
   );
 
   if (!mimeType) {
-    throw new Error(
-      'Browser ini tidak mendukung encode MP4 H.264 via MediaRecorder. Gunakan Chrome/Edge/Safari terbaru.'
-    );
+    throw new Error('Browser tidak mendukung MediaRecorder untuk format ini.');
   }
 
   const recorder = new MediaRecorder(stream, {
@@ -156,11 +147,7 @@ export async function createFallbackRecorder({
   const stoppedPromise = new Promise((resolve) => {
     recorder.onstop = () => {
       stopped = true;
-      resolve(
-        new Blob(chunks, {
-          type: isMov ? 'video/quicktime' : 'video/mp4',
-        })
-      );
+      resolve(new Blob(chunks, { type: mimeType }));
     };
   });
 
@@ -170,10 +157,13 @@ export async function createFallbackRecorder({
     async addFrame(srcCanvas) {
       if (greenScreen) {
         ctx.fillStyle = GREEN_SCREEN_COLOR;
-      } else {
+        ctx.fillRect(0, 0, width, height);
+      } else if (!transparent) {
         ctx.fillStyle = BLACK_COLOR;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        ctx.clearRect(0, 0, width, height);
       }
-      ctx.fillRect(0, 0, width, height);
 
       ctx.drawImage(srcCanvas, 0, 0, width, height);
       await new Promise((r) => setTimeout(r, 1000 / fps));
