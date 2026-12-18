@@ -16,7 +16,11 @@ import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
 import { useImageExporter } from './hooks/useImageExporter.js';
 import { useLocalDraft } from './hooks/useLocalDraft.js';
-import { ASPECTS, ALL_RESOLUTIONS, RESOLUTIONS, IMAGE_RESOLUTIONS } from './presets/adobeStock.js';
+import {
+  ASPECTS,
+  ALL_RESOLUTIONS,
+  IMAGE_RESOLUTIONS,
+} from './presets/adobeStock.js';
 
 const ASPECT_ICONS = {
   '16:9': RectangleHorizontal,
@@ -41,6 +45,38 @@ const DEFAULT_IMAGE_RES_BY_ASPECT = {
   '4:5': 'img45_4mp',
   '21:9': 'img21_4mp',
 };
+
+const DEFAULT_SETTINGS = {
+  duration: 10,
+  fps: 60,
+  format: 'mp4', // MP4 atau MOV — tidak ada webm lagi
+  transparent: false,
+  imageFormat: 'png',
+  imageQuality: 0.95,
+  captureTime: 0,
+  bgColor: '#000000',
+  skipSolidBg: true,
+  chromaKeyBg: false,
+  resKey: 'fhd',
+  width: 1920,
+  height: 1080,
+  seed: 123456789,
+};
+
+// Migrasi draft lama: paksa webm/format tidak valid → mp4
+function normalizeDraftSettings(draftSettings) {
+  const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
+
+  if (
+    !s.format ||
+    s.format === 'webm' ||
+    (s.format !== 'mp4' && s.format !== 'mov')
+  ) {
+    s.format = 'mp4';
+  }
+
+  return s;
+}
 
 const SAMPLE = `<!DOCTYPE html>
 <html>
@@ -89,23 +125,6 @@ requestAnimationFrame(draw);
 </body>
 </html>`;
 
-const DEFAULT_SETTINGS = {
-  duration: 10,
-  fps: 60,
-  format: 'mp4',
-  transparent: false,
-  imageFormat: 'png',
-  imageQuality: 0.95,
-  captureTime: 0,
-  bgColor: '#000000',
-  skipSolidBg: true,
-  chromaKeyBg: false,
-  resKey: 'fhd',
-  width: 1920,
-  height: 1080,
-  seed: 123456789,
-};
-
 function triggerDownload(url, filename) {
   const a = document.createElement('a');
   a.href = url;
@@ -116,22 +135,21 @@ function triggerDownload(url, filename) {
 }
 
 export default function App() {
-  const { draft, save, clear } = useLocalDraft();
+  const { draft, save } = useLocalDraft();
 
   const [code, setCode] = useState(draft?.code || SAMPLE);
   const [aspect, setAspect] = useState(draft?.aspect || '16:9');
   const [currentTime, setCurrentTime] = useState(0);
   const [exportMode, setExportMode] = useState(draft?.exportMode || 'video');
-  const [settings, setSettings] = useState({
-    ...DEFAULT_SETTINGS,
-    ...(draft?.settings || {}),
-  });
+  const [settings, setSettings] = useState(() =>
+    normalizeDraftSettings(draft?.settings)
+  );
   const [metadataOpen, setMetadataOpen] = useState(false);
-  const [batchState, setBatchState] = useState(null); // { active, index, total, label }
+  const [batchState, setBatchState] = useState(null);
 
   const aspectRatio = useMemo(() => ASPECTS[aspect]?.ratio || 16 / 9, [aspect]);
 
-  // Auto-save draft (debounced 400ms)
+  // Auto-save draft
   useEffect(() => {
     const id = setTimeout(() => {
       save({ code, aspect, exportMode, settings });
@@ -178,14 +196,12 @@ export default function App() {
           reset: imageExporter.reset,
         };
 
-  // Clamp currentTime kalau duration diperkecil
   useEffect(() => {
     if (currentTime > settings.duration) {
       setCurrentTime(settings.duration);
     }
   }, [settings.duration, currentTime]);
 
-  // Re-scrub saat preview siap / re-init
   useEffect(() => {
     if (preview.isReady && currentTime > 0) {
       preview.scrubTo(currentTime);
@@ -193,13 +209,16 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview.isReady]);
 
-  const handleScrub = useCallback((t) => {
-    setCurrentTime(t);
-    preview.scrubTo(t);
-    if (exportMode === 'image') {
-      setSettings((s) => ({ ...s, captureTime: Number(t.toFixed(2)) }));
-    }
-  }, [preview, exportMode]);
+  const handleScrub = useCallback(
+    (t) => {
+      setCurrentTime(t);
+      preview.scrubTo(t);
+      if (exportMode === 'image') {
+        setSettings((s) => ({ ...s, captureTime: Number(t.toFixed(2)) }));
+      }
+    },
+    [preview, exportMode]
+  );
 
   function handleCaptureTimeChange(val) {
     const clamped = Math.max(0, Math.min(settings.duration, Number(val) || 0));
@@ -222,6 +241,7 @@ export default function App() {
         : DEFAULT_IMAGE_RES_BY_ASPECT;
     const targetKey = defaultMap[key];
     const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
+
     if (target) {
       setSettings((s) => ({
         ...s,
@@ -279,7 +299,7 @@ export default function App() {
         height: settings.height,
         fps: settings.fps,
         duration: settings.duration,
-        format: settings.format,
+        format: settings.format === 'mov' ? 'mov' : 'mp4',
         transparent: settings.transparent,
         seed: settings.seed ?? 1,
       });
@@ -301,10 +321,8 @@ export default function App() {
     }
   }
 
-  // Quick Snapshot PNG pada resolusi saat ini (kalau image MP < 4, pakai resolusi video)
   async function handleQuickSnapshot(atTime) {
     if (videoExporter.isRendering || imageExporter.isExporting) return;
-    const isPng = true;
     await imageExporter.exportImage({
       code,
       width: settings.width,
@@ -320,20 +338,31 @@ export default function App() {
     });
   }
 
-  // Batch export: MP4 (video), WebM (video), PNG (4MP), JPEG (4MP)
   async function handleBatchExport() {
     if (videoExporter.isRendering || imageExporter.isExporting) return;
 
+    const imgRes =
+      IMAGE_RESOLUTIONS.find((r) => r.aspect === aspect) ||
+      IMAGE_RESOLUTIONS[0];
+
     const jobs = [
-      { type: 'video', format: 'mp4', transparent: false, label: 'MP4' },
-      { type: 'video', format: 'webm', transparent: false, label: 'WebM' },
+      { type: 'video', format: 'mp4', label: 'MP4' },
+      { type: 'video', format: 'mov', label: 'MOV' },
       {
-        type: 'image', format: 'png', transparent: true, label: 'PNG Transparent',
-        width: 2720, height: 1530,
+        type: 'image',
+        format: 'png',
+        transparent: true,
+        label: 'PNG Transparent',
+        width: imgRes.width,
+        height: imgRes.height,
       },
       {
-        type: 'image', format: 'jpeg', transparent: false, label: 'JPEG',
-        width: 2720, height: 1530,
+        type: 'image',
+        format: 'jpeg',
+        transparent: false,
+        label: 'JPEG',
+        width: imgRes.width,
+        height: imgRes.height,
       },
     ];
 
@@ -347,6 +376,7 @@ export default function App() {
       });
 
       let result = null;
+
       if (job.type === 'video') {
         result = await videoExporter.render({
           code,
@@ -355,7 +385,7 @@ export default function App() {
           fps: settings.fps,
           duration: settings.duration,
           format: job.format,
-          transparent: job.transparent,
+          transparent: settings.transparent,
           seed: settings.seed ?? 1,
         });
       } else {
@@ -382,7 +412,6 @@ export default function App() {
     }
 
     setBatchState(null);
-    // Tutup overlay hasil export terakhir agar tidak menumpuk
     videoExporter.reset();
     imageExporter.reset();
   }
@@ -470,7 +499,6 @@ export default function App() {
         </section>
       </main>
 
-      {/* Batch progress pill */}
       {batchState?.active && (
         <div
           style={{
@@ -488,7 +516,7 @@ export default function App() {
             boxShadow: 'var(--shadow-lg)',
           }}
         >
-          📦 Batch Export {batchState.index}/{batchState.total}: {batchState.label}
+          Batch Export {batchState.index}/{batchState.total}: {batchState.label}
         </div>
       )}
 
