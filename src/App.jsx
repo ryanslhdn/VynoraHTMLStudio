@@ -510,6 +510,7 @@ export default function App() {
         code={code}
         settings={settings}
         mode={exportMode}
+        previewCanvasRef={preview.previewCanvasRef}
       />
     </div>
   );
