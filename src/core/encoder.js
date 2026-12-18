@@ -1,7 +1,10 @@
-import * as Mediabunny from 'mediabunny';
+import {
+  Output,
+  Mp4OutputFormat,
+  BufferTarget,
+  CanvasSource,
+} from 'mediabunny';
 import { suggestBitrate } from './codecSupport.js';
-
-const { Output, Mp4OutputFormat, BufferTarget, CanvasSource } = Mediabunny;
 
 const GREEN_SCREEN_COLOR = '#00FF00';
 const BLACK_COLOR = '#000000';
