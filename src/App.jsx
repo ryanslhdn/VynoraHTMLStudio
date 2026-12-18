@@ -1,6 +1,11 @@
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import {
-  Clapperboard, RectangleHorizontal, RectangleVertical, Square, Smartphone, Monitor,
+  Clapperboard,
+  RectangleHorizontal,
+  RectangleVertical,
+  Square,
+  Smartphone,
+  Monitor,
 } from 'lucide-react';
 import CodeEditor from './components/CodeEditor.jsx';
 import PreviewPanel from './components/PreviewPanel.jsx';
@@ -11,7 +16,11 @@ import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
 import { useImageExporter } from './hooks/useImageExporter.js';
 import { useLocalDraft } from './hooks/useLocalDraft.js';
-import { ASPECTS, ALL_RESOLUTIONS, IMAGE_RESOLUTIONS } from './presets/adobeStock.js';
+import {
+  ASPECTS,
+  ALL_RESOLUTIONS,
+  IMAGE_RESOLUTIONS,
+} from './presets/adobeStock.js';
 
 const ASPECT_ICONS = {
   '16:9': RectangleHorizontal,
@@ -42,6 +51,8 @@ const DEFAULT_SETTINGS = {
   fps: 60,
   format: 'mp4',
   transparent: false,
+  transparentCodec: 'mov-png',
+  removeBackground: true,
   imageFormat: 'png',
   imageQuality: 0.95,
   captureTime: 0,
@@ -54,16 +65,14 @@ const DEFAULT_SETTINGS = {
   seed: 123456789,
 };
 
-/**
- * Normalisasi settings yang dibaca dari draft/localStorage.
- * Aturan baru: format ditentukan oleh flag transparent.
- *  - transparent=true  → format='mov'  (ProRes 4444 True Alpha)
- *  - transparent=false → format='mp4'  (H.264)
- */
 function normalizeDraftSettings(draftSettings) {
   const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
-  s.transparent = Boolean(s.transparent);
-  s.format = s.transparent ? 'mov' : 'mp4';
+  if (s.format !== 'mp4' && s.format !== 'mov') {
+    s.format = s.transparent ? 'mov' : 'mp4';
+  }
+  if (s.transparentCodec !== 'prores4444' && s.transparentCodec !== 'mov-png') {
+    s.transparentCodec = 'mov-png';
+  }
   if (!['png', 'jpeg'].includes(s.imageFormat)) {
     s.imageFormat = 'png';
   }
@@ -134,7 +143,9 @@ export default function App() {
   const [aspect, setAspect] = useState(draft?.aspect || '16:9');
   const [currentTime, setCurrentTime] = useState(0);
   const [exportMode, setExportMode] = useState(draft?.exportMode || 'video');
-  const [settings, setSettings] = useState(() => normalizeDraftSettings(draft?.settings));
+  const [settings, setSettings] = useState(() =>
+    normalizeDraftSettings(draft?.settings)
+  );
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [batchState, setBatchState] = useState(null);
 
@@ -152,15 +163,22 @@ export default function App() {
     width: settings.width,
     height: settings.height,
     seed: settings.seed ?? 1,
-    transparent: exportMode === 'video' ? settings.transparent : settings.imageFormat === 'png',
+    transparent:
+      exportMode === 'video'
+        ? settings.transparent
+        : settings.imageFormat === 'png',
   });
 
   const videoExporter = useVideoExporter();
   const imageExporter = useImageExporter();
 
   const showOverlay =
-    videoExporter.isRendering || videoExporter.outputUrl || videoExporter.error ||
-    imageExporter.isExporting || imageExporter.outputUrl || imageExporter.error;
+    videoExporter.isRendering ||
+    videoExporter.outputUrl ||
+    videoExporter.error ||
+    imageExporter.isExporting ||
+    imageExporter.outputUrl ||
+    imageExporter.error;
 
   const activeExporter =
     exportMode === 'video'
@@ -184,11 +202,15 @@ export default function App() {
         };
 
   useEffect(() => {
-    if (currentTime > settings.duration) setCurrentTime(settings.duration);
+    if (currentTime > settings.duration) {
+      setCurrentTime(settings.duration);
+    }
   }, [settings.duration, currentTime]);
 
   useEffect(() => {
-    if (preview.isReady && currentTime > 0) preview.scrubTo(currentTime);
+    if (preview.isReady && currentTime > 0) {
+      preview.scrubTo(currentTime);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview.isReady]);
 
@@ -212,16 +234,19 @@ export default function App() {
   function handleAspectClick(key) {
     if (key === aspect) return;
     setAspect(key);
+
     const currentRes = ALL_RESOLUTIONS.find(
       (r) => r.width === settings.width && r.height === settings.height
     );
     if (currentRes && currentRes.aspect === key) return;
 
-    const defaultMap = exportMode === 'video'
-      ? DEFAULT_VIDEO_RES_BY_ASPECT
-      : DEFAULT_IMAGE_RES_BY_ASPECT;
+    const defaultMap =
+      exportMode === 'video'
+        ? DEFAULT_VIDEO_RES_BY_ASPECT
+        : DEFAULT_IMAGE_RES_BY_ASPECT;
     const targetKey = defaultMap[key];
     const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
+
     if (target) {
       setSettings((s) => ({
         ...s,
@@ -232,32 +257,20 @@ export default function App() {
     }
   }
 
-  /**
-   * handleSettingsChange — normalisasi format berdasarkan transparent.
-   * Aturan:
-   *   transparent=true  → format='mov'
-   *   transparent=false → format='mp4'
-   * Ini menjaga konsistensi antara UI, preview, dan exporter.
-   */
   function handleSettingsChange(nextSettings) {
     const resolutionChanged =
       nextSettings.width !== settings.width ||
       nextSettings.height !== settings.height;
 
-    // Koersi format — sumber kebenaran ada di flag transparent
-    const normalized = {
-      ...nextSettings,
-      transparent: Boolean(nextSettings.transparent),
-      format: nextSettings.transparent ? 'mov' : 'mp4',
-    };
-
-    setSettings(normalized);
+    setSettings(nextSettings);
 
     if (resolutionChanged) {
       const res = ALL_RESOLUTIONS.find(
-        (r) => r.width === normalized.width && r.height === normalized.height
+        (r) => r.width === nextSettings.width && r.height === nextSettings.height
       );
-      if (res && res.aspect !== aspect) setAspect(res.aspect);
+      if (res && res.aspect !== aspect) {
+        setAspect(res.aspect);
+      }
     }
   }
 
@@ -265,16 +278,21 @@ export default function App() {
     if (nextMode === exportMode || showOverlay) return;
     setExportMode(nextMode);
 
-    const defaultMap = nextMode === 'video'
-      ? DEFAULT_VIDEO_RES_BY_ASPECT
-      : DEFAULT_IMAGE_RES_BY_ASPECT;
+    const defaultMap =
+      nextMode === 'video'
+        ? DEFAULT_VIDEO_RES_BY_ASPECT
+        : DEFAULT_IMAGE_RES_BY_ASPECT;
     const targetKey = defaultMap[aspect];
     const target = ALL_RESOLUTIONS.find((r) => r.key === targetKey);
 
     setSettings((s) => ({
       ...s,
-      ...(target ? { resKey: target.key, width: target.width, height: target.height } : {}),
-      ...(nextMode === 'image' ? { captureTime: Number(currentTime.toFixed(2)) } : {}),
+      ...(target
+        ? { resKey: target.key, width: target.width, height: target.height }
+        : {}),
+      ...(nextMode === 'image'
+        ? { captureTime: Number(currentTime.toFixed(2)) }
+        : {}),
     }));
   }
 
@@ -286,9 +304,10 @@ export default function App() {
         height: settings.height,
         fps: settings.fps,
         duration: settings.duration,
-        // format ditentukan oleh exporter berdasarkan transparent
-        format: settings.transparent ? 'mov' : 'mp4',
+        format: settings.format === 'mov' ? 'mov' : 'mp4',
         transparent: settings.transparent,
+        transparentCodec: settings.transparentCodec || 'mov-png',
+        removeBackground: settings.removeBackground ?? true,
         seed: settings.seed ?? 1,
       });
     } else {
@@ -329,18 +348,54 @@ export default function App() {
   async function handleBatchExport() {
     if (videoExporter.isRendering || imageExporter.isExporting) return;
 
-    const imgRes = IMAGE_RESOLUTIONS.find((r) => r.aspect === aspect) || IMAGE_RESOLUTIONS[0];
+    const imgRes =
+      IMAGE_RESOLUTIONS.find((r) => r.aspect === aspect) ||
+      IMAGE_RESOLUTIONS[0];
 
     const jobs = [
       { type: 'video', format: 'mp4', transparent: false, label: 'MP4 Opaque' },
-      { type: 'video', format: 'mov', transparent: true, label: 'MOV ProRes 4444 Alpha' },
-      { type: 'image', format: 'png', transparent: true, label: 'PNG Transparent', width: imgRes.width, height: imgRes.height },
-      { type: 'image', format: 'jpeg', transparent: false, label: 'JPEG', width: imgRes.width, height: imgRes.height },
+      {
+        type: 'video',
+        format: 'mov',
+        transparent: true,
+        transparentCodec: 'mov-png',
+        removeBackground: settings.removeBackground ?? true,
+        label: 'MOV PNG RGBA Alpha',
+      },
+      {
+        type: 'video',
+        format: 'mov',
+        transparent: true,
+        transparentCodec: 'prores4444',
+        removeBackground: settings.removeBackground ?? true,
+        label: 'MOV ProRes 4444 Alpha',
+      },
+      {
+        type: 'image',
+        format: 'png',
+        transparent: true,
+        label: 'PNG Transparent',
+        width: imgRes.width,
+        height: imgRes.height,
+      },
+      {
+        type: 'image',
+        format: 'jpeg',
+        transparent: false,
+        label: 'JPEG',
+        width: imgRes.width,
+        height: imgRes.height,
+      },
     ];
 
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
-      setBatchState({ active: true, index: i + 1, total: jobs.length, label: job.label });
+      setBatchState({
+        active: true,
+        index: i + 1,
+        total: jobs.length,
+        label: job.label,
+      });
 
       let result = null;
 
@@ -353,6 +408,8 @@ export default function App() {
           duration: settings.duration,
           format: job.format,
           transparent: job.transparent,
+          transparentCodec: job.transparentCodec || settings.transparentCodec,
+          removeBackground: job.removeBackground ?? settings.removeBackground ?? true,
           seed: settings.seed ?? 1,
         });
       } else {
@@ -386,7 +443,9 @@ export default function App() {
   function handleLoadSample() {
     setCode(SAMPLE);
     setCurrentTime(0);
-    if (exportMode === 'image') setSettings((s) => ({ ...s, captureTime: 0 }));
+    if (exportMode === 'image') {
+      setSettings((s) => ({ ...s, captureTime: 0 }));
+    }
   }
 
   return (
@@ -394,7 +453,9 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand">
-            <div className="brand-mark"><Clapperboard size={16} strokeWidth={2.5} /></div>
+            <div className="brand-mark">
+              <Clapperboard size={16} strokeWidth={2.5} />
+            </div>
             <span>Vynora</span>
             <span className="brand-sub">Studio</span>
           </div>
@@ -422,7 +483,11 @@ export default function App() {
 
       <main className="workspace">
         <section className="col">
-          <CodeEditor value={code} onChange={setCode} onLoadSample={handleLoadSample} />
+          <CodeEditor
+            value={code}
+            onChange={setCode}
+            onLoadSample={handleLoadSample}
+          />
         </section>
 
         <section className="col">
@@ -459,12 +524,22 @@ export default function App() {
       </main>
 
       {batchState?.active && (
-        <div style={{
-          position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)',
-          background: 'var(--bg-elevated)', border: '1px solid var(--border)',
-          borderRadius: 999, padding: '8px 16px', fontSize: 12, color: 'var(--text)',
-          zIndex: 900, boxShadow: 'var(--shadow-lg)',
-        }}>
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            borderRadius: 999,
+            padding: '8px 16px',
+            fontSize: 12,
+            color: 'var(--text)',
+            zIndex: 900,
+            boxShadow: 'var(--shadow-lg)',
+          }}
+        >
           Batch Export {batchState.index}/{batchState.total}: {batchState.label}
         </div>
       )}
