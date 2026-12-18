@@ -1,10 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { IframeRunner } from '../core/IframeRunner.js';
 import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
-import {
-  exportTransparentWithFFmpeg,
-  exportTransparentPngZip,
-} from '../core/ffmpegTransparent.js';
+import { exportTransparentMovProRes } from '../core/ffmpegTransparent.js';
 
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
@@ -51,9 +48,7 @@ export function useVideoExporter() {
       height,
       fps,
       duration,
-      format = 'mp4',
-      transparent = false,
-      transparentMethod = 'prores4444',
+      videoFormat = 'mp4',
       seed = 1,
     } = opts;
 
@@ -91,47 +86,11 @@ export function useVideoExporter() {
         `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
         `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-      // ============================================================
-      // ROUTE 1: Transparan asli via FFmpeg.wasm
-      // ============================================================
-      if (transparent && (transparentMethod === 'prores4444' || transparentMethod === 'mov-png')) {
+      // ROUTE A: MOV ProRes 4444 True Alpha via FFmpeg
+      if (videoFormat === 'mov-alpha') {
         setProgress({ current: 0, total: 1, phase: 'loading-ffmpeg' });
 
-        const codec = transparentMethod === 'prores4444' ? 'prores4444' : 'mov-png';
-        const { blob, meta } = await exportTransparentWithFFmpeg({
-          code,
-          width,
-          height,
-          fps,
-          duration,
-          seed,
-          codec,
-          onProgress: (p) => setProgress(p),
-          isCancelled: () => cancelRef.current,
-        });
-
-        if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
-
-        const url = URL.createObjectURL(blob);
-        objectUrlRef.current = url;
-
-        const codecTag =
-          transparentMethod === 'prores4444' ? 'prores4444' : 'png-alpha';
-        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-${codecTag}.mov`;
-
-        const fullMeta = { ...meta, filename };
-        setOutputUrl(url);
-        setOutputMeta(fullMeta);
-        setProgress({ current: 1, total: 1, phase: 'done' });
-
-        return { blob, meta: fullMeta };
-      }
-
-      // ============================================================
-      // ROUTE 2: Transparan PNG Sequence ZIP
-      // ============================================================
-      if (transparent && transparentMethod === 'png-zip') {
-        const { blob, meta } = await exportTransparentPngZip({
+        const { blob, meta } = await exportTransparentMovProRes({
           code,
           width,
           height,
@@ -147,37 +106,23 @@ export function useVideoExporter() {
         const url = URL.createObjectURL(blob);
         objectUrlRef.current = url;
 
-        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-png-sequence.zip`;
+        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-prores4444.mov`;
         const fullMeta = { ...meta, filename };
+
         setOutputUrl(url);
         setOutputMeta(fullMeta);
         setProgress({ current: 1, total: 1, phase: 'done' });
-
         return { blob, meta: fullMeta };
       }
 
-      // ============================================================
-      // ROUTE 3: Native WebCodecs (MP4 opaque / MP4 green screen / WebM alpha)
-      // ============================================================
-      let nativeFormat = 'mp4';
-      let greenScreen = false;
-
-      if (transparent && transparentMethod === 'webm-alpha') {
-        nativeFormat = 'webm';
-        greenScreen = false;
-      } else if (transparent && transparentMethod === 'greenscreen') {
-        nativeFormat = 'mp4';
-        greenScreen = true;
-      } else {
-        nativeFormat = 'mp4';
-        greenScreen = false;
-      }
-
+      // ROUTE B: MP4 H.264 (opaque atau green screen)
+      const greenScreen = videoFormat === 'mp4-greenscreen';
       const totalFrames = Math.max(1, Math.round(duration * fps));
+
       setProgress({ current: 0, total: totalFrames, phase: 'loading-iframe' });
 
       runner = new IframeRunner(code, width, height, {
-        transparent: !!transparent,
+        transparent: greenScreen,
         seed,
       });
       await runner.ready();
@@ -190,19 +135,15 @@ export function useVideoExporter() {
           width,
           height,
           fps,
-          format: nativeFormat,
-          transparent: !!transparent,
           greenScreen,
         });
-        console.info('[vynora] Encoder: WebCodecs (mediabunny)');
+        console.info('[vynora] Encoder: WebCodecs (MP4 H.264)');
       } catch (err) {
         console.warn('[vynora] WebCodecs gagal, fallback MediaRecorder:', err.message);
         encoder = await createFallbackRecorder({
           width,
           height,
           fps,
-          format: nativeFormat,
-          transparent: !!transparent,
           greenScreen,
         });
         usedFallback = true;
@@ -231,33 +172,31 @@ export function useVideoExporter() {
 
       setProgress((p) => ({ ...p, phase: 'finalizing' }));
       const blob = await encoder.finalize();
-      if (!blob || blob.size === 0) throw new Error('Encoder menghasilkan file kosong.');
+      if (!blob || blob.size === 0) {
+        throw new Error('Encoder menghasilkan file kosong.');
+      }
 
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
 
-      const ext = nativeFormat;
-      const tag = greenScreen
-        ? '-greenscreen'
-        : nativeFormat === 'webm'
-        ? '-alpha'
-        : '';
-      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${tag}.${ext}`;
+      const tag = greenScreen ? '-greenscreen' : '';
+      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${tag}.mp4`;
 
       const meta = {
         type: 'video',
         size: blob.size,
-        format: ext,
+        format: 'mp4',
         width,
         height,
         fps,
         duration,
-        transparent: nativeFormat === 'webm' && !!transparent,
+        transparent: false,
         greenScreen,
+        codec: 'H.264',
         filename,
         usedFallback,
         seed,
-        adobeReady: nativeFormat === 'mp4',
+        adobeReady: true,
       };
 
       setOutputUrl(url);
