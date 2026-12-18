@@ -62,10 +62,6 @@ export function useVideoExporter() {
     setIsRendering(true);
     cancelRef.current = false;
 
-    const normalizedFormat = format === 'mov' ? 'mov' : 'mp4';
-    const useTrueAlphaMov = !!transparent && normalizedFormat === 'mov';
-    const useGreenScreen = !!transparent && normalizedFormat === 'mp4';
-
     let runner = null;
     let encoder = null;
 
@@ -76,8 +72,10 @@ export function useVideoExporter() {
         `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
         `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-      // === ROUTE A: MOV True Alpha (ProRes 4444) via FFmpeg ===
-      if (useTrueAlphaMov) {
+      // ============================================================
+      // ROUTE A: Transparent → MOV ProRes 4444 (True Alpha)
+      // ============================================================
+      if (transparent) {
         setProgress({ current: 0, total: 1, phase: 'loading-ffmpeg' });
 
         const { blob, meta } = await exportTransparentMovProRes({
@@ -102,15 +100,18 @@ export function useVideoExporter() {
         setOutputUrl(url);
         setOutputMeta(fullMeta);
         setProgress({ current: 1, total: 1, phase: 'done' });
+
         return { blob, meta: fullMeta };
       }
 
-      // === ROUTE B: Native MP4 H.264 (Opaque atau Green Screen) ===
+      // ============================================================
+      // ROUTE B: Opaque → MP4 H.264 (WebCodecs / MediaRecorder)
+      // ============================================================
       const totalFrames = Math.max(1, Math.round(duration * fps));
       setProgress({ current: 0, total: totalFrames, phase: 'loading-iframe' });
 
       runner = new IframeRunner(code, width, height, {
-        transparent: useGreenScreen, // Green screen butuh background user di-skip
+        transparent: false,
         seed,
       });
       await runner.ready();
@@ -123,7 +124,7 @@ export function useVideoExporter() {
           width,
           height,
           fps,
-          greenScreen: useGreenScreen,
+          greenScreen: false,
         });
         console.info('[vynora] Encoder: WebCodecs (MP4 H.264)');
       } catch (err) {
@@ -132,7 +133,7 @@ export function useVideoExporter() {
           width,
           height,
           fps,
-          greenScreen: useGreenScreen,
+          greenScreen: false,
         });
         usedFallback = true;
       }
@@ -160,8 +161,7 @@ export function useVideoExporter() {
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
 
-      const tag = useGreenScreen ? '-greenscreen' : '';
-      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${tag}.mp4`;
+      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps.mp4`;
 
       const meta = {
         type: 'video',
@@ -172,7 +172,6 @@ export function useVideoExporter() {
         fps,
         duration,
         transparent: false,
-        greenScreen: useGreenScreen,
         codec: 'H.264',
         filename,
         usedFallback,
