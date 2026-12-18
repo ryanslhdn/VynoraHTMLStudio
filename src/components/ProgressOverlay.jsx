@@ -28,7 +28,7 @@ export default function ProgressOverlay({
       'loading-iframe': 'Memuat kode HTML…',
       'loading-ffmpeg': 'Memuat encoder FFmpeg.wasm (pertama kali ±30 MB)…',
       'capturing-frames': `Menangkap frame transparan ${progress.current}/${progress.total}`,
-      'encoding-ffmpeg': `Mengode ProRes 4444 via FFmpeg (${progress.current}%)`,
+      'encoding-ffmpeg': `Mengode via FFmpeg (${progress.current}%)`,
       simulating: `Mensimulasikan animasi (${progress.current}/${progress.total} frame)`,
       capturing: 'Mengambil frame…',
       encoding:
