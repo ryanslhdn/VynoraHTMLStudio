@@ -55,6 +55,7 @@ function buildHook(width, height, transparent, seed) {
   window.performance.now = function () { return window.__vynoraNow; };
   window.Date.now = function () { return _startWall + window.__vynoraNow; };
 
+  // FIX: Skip full-canvas opaque background fill saat mode transparan
   try {
     if (typeof CanvasRenderingContext2D !== 'undefined') {
       const proto = CanvasRenderingContext2D.prototype;
@@ -67,8 +68,9 @@ function buildHook(width, height, transparent, seed) {
             let alpha = this.globalAlpha;
             const fs = this.fillStyle;
             if (typeof fs === 'string') {
-              if (fs === 'transparent') alpha = 0;
-              else {
+              if (fs === 'transparent') {
+                alpha = 0;
+              } else {
                 const m = fs.match(/rgba?\\([^)]*,\\s*([0-9.]+)\\)/i);
                 if (m) alpha *= parseFloat(m[1]);
               }
