@@ -1,13 +1,11 @@
 // src/utils/htmlTransform.js
-// Transformasi HTML agar canvas render dengan background transparan.
+// Transformasi HTML agar canvas render transparan saat Transparent = Yes.
 //
-// - CSS patch : selalu diinjeksi (memaksa html/body/canvas CSS background transparan)
-// - JS patch  : HANYA diinjeksi untuk kode yang belum transparan
-//               (tidak punya clearRect(0,0,...) + requestAnimationFrame).
-//
-// Untuk kode yang SUDAH transparan (mis. animasi leaves: clearRect + rAF),
-// JS patch TIDAK diinjeksi supaya prototype canvas tidak disentuh dan
-// preview playback tidak kedap-kedip.
+// - CSS patch selalu diinjeksi (paksa html/body/canvas background transparan)
+// - JS patch hanya diinjeksi jika kode BELUM transparan sendiri
+//   (tidak memiliki clearRect(0,0,...) + requestAnimationFrame)
+// - Paksa desynchronized:false agar capture frame tidak kedap-kedip
+// - Hanya patch fillRect full-canvas opaque -> clearRect (tidak sentuh fill/stroke/drawImage)
 
 const STYLE_ID = '__vynora_transparent_style__';
 const SCRIPT_ID = '__vynora_transparent_script__';
@@ -16,10 +14,13 @@ const STYLE_TAG = `<style id="${STYLE_ID}">
 html, body {
   background: transparent !important;
   background-color: transparent !important;
+  margin: 0;
+  overflow: hidden;
 }
 canvas {
   background: transparent !important;
   background-color: transparent !important;
+  display: block;
 }
 </style>`;
 
@@ -29,7 +30,10 @@ const SCRIPT_TAG = `<script id="${SCRIPT_ID}">
     var origGetContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, attrs) {
       if (type === '2d') {
-        attrs = attrs ? Object.assign({}, attrs, { alpha: true }) : { alpha: true };
+        attrs = Object.assign({}, attrs || {}, {
+          alpha: true,
+          desynchronized: false
+        });
       }
       return origGetContext.call(this, type, attrs);
     };
@@ -92,22 +96,16 @@ function injectAfterHead(html, content) {
 
 export function transformHtmlForTransparency(html) {
   if (!html || typeof html !== 'string' || !html.trim()) return html;
-
-  // Idempotent: sudah pernah ditransformasi
   if (html.indexOf(STYLE_ID) !== -1) return html;
 
-  // Deteksi: apakah kode SUDAH transparan sendiri?
-  // - Ada clearRect(0, 0, ...) full-frame
-  // - Ada requestAnimationFrame (loop animasi normal)
   const hasFullClearRect = /clearRect\s*\(\s*0\s*,\s*0/.test(html);
   const hasAnimationLoop = /requestAnimationFrame/.test(html);
 
   if (hasFullClearRect && hasAnimationLoop) {
-    // Kode sudah transparan → JANGAN injeksi JS patch.
-    // Cukup CSS untuk jaga-jaga jika body/html punya background CSS.
+    // Kode sudah transparan sendiri (mis. leaves) -> jangan patch JS.
     return injectAfterHead(html, STYLE_TAG);
   }
 
-  // Kode kemungkinan menggambar latar solid → injeksi CSS + JS patch.
+  // Kode kemungkinan menggambar latar solid -> patch CSS + JS.
   return injectAfterHead(html, STYLE_TAG + '\n' + SCRIPT_TAG);
 }
