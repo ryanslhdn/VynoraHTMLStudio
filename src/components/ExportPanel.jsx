@@ -82,9 +82,6 @@ export default function ExportPanel({
   const videoFormat = settings.format === 'mov' ? 'mov' : 'mp4';
   const isTrueAlpha = settings.transparent && videoFormat === 'mov';
 
-  // Ringkasan output sederhana — detail Green Screen / Alpha tidak lagi
-  // ditampilkan di UI sesuai permintaan. Transparansi ditangani otomatis
-  // di belakang layar lewat transformHtmlForTransparency().
   const outputSummary = isTrueAlpha
     ? 'MOV (True Alpha)'
     : `${videoFormat.toUpperCase()} (H.264)`;
@@ -327,11 +324,10 @@ export default function ExportPanel({
                   />
                   <span>
                     <strong style={{ color: 'var(--text)' }}>
-                      Hapus background solid otomatis (Chroma Key)
+                      Hapus background solid otomatis
                     </strong>
                     <br />
-                    Wajib aktif jika kode HTML menggambar latar penuh. Tanpa ini
-                    latar bisa tetap solid di CapCut.
+                    Aktifkan jika kode HTML menggambar latar penuh.
                   </span>
                 </label>
               </div>
@@ -360,6 +356,11 @@ export default function ExportPanel({
               >
                 .mov
               </button>
+            </div>
+
+            <div className="settings-hint" style={{ marginTop: 8 }}>
+              Output:{' '}
+              <strong style={{ color: 'var(--text)' }}>{outputSummary}</strong>
             </div>
           </div>
         </>
