@@ -16,7 +16,6 @@ import {
   Dices,
   Package,
   FileText,
-  PlayCircle,
 } from 'lucide-react';
 import {
   RESOLUTIONS,
@@ -82,13 +81,12 @@ export default function ExportPanel({
 
   const videoFormat = settings.format === 'mov' ? 'mov' : 'mp4';
   const isTrueAlpha = settings.transparent && videoFormat === 'mov';
-  const isGreenScreen = settings.transparent && videoFormat === 'mp4';
-  const transparentCodec = settings.transparentCodec || 'mov-png';
 
+  // Ringkasan output sederhana — detail Green Screen / Alpha tidak lagi
+  // ditampilkan di UI sesuai permintaan. Transparansi ditangani otomatis
+  // di belakang layar lewat transformHtmlForTransparency().
   const outputSummary = isTrueAlpha
-    ? `MOV ${transparentCodec === 'prores4444' ? 'ProRes 4444' : 'PNG (RGBA)'} (True Alpha)`
-    : isGreenScreen
-    ? 'MP4 Green Screen (#00FF00)'
+    ? 'MOV (True Alpha)'
     : `${videoFormat.toUpperCase()} (H.264)`;
 
   return (
@@ -338,14 +336,6 @@ export default function ExportPanel({
                 </label>
               </div>
             )}
-
-            {settings.transparent && videoFormat === 'mp4' && (
-              <div className="settings-hint">
-                MP4 H.264 tidak mendukung alpha. Vynora memakai{' '}
-                <strong>Green Screen (#00FF00)</strong> agar valid Adobe Stock
-                dan bisa di-chroma key.
-              </div>
-            )}
           </div>
 
           <div className="settings-section">
@@ -370,45 +360,6 @@ export default function ExportPanel({
               >
                 .mov
               </button>
-            </div>
-
-            {isTrueAlpha && (
-              <div style={{ marginTop: 10 }}>
-                <div className="settings-label" style={{ marginBottom: 6 }}>
-                  <Layers size={12} />
-                  Codec MOV (True Alpha)
-                </div>
-                <div className="segmented">
-                  <button
-                    className={`segmented-item ${
-                      transparentCodec === 'mov-png' ? 'active' : ''
-                    }`}
-                    onClick={() => update({ transparentCodec: 'mov-png' })}
-                  >
-                    PNG (RGBA)
-                  </button>
-                  <button
-                    className={`segmented-item ${
-                      transparentCodec === 'prores4444' ? 'active' : ''
-                    }`}
-                    onClick={() =>
-                      update({ transparentCodec: 'prores4444' })
-                    }
-                  >
-                    ProRes 4444
-                  </button>
-                </div>
-                <div className="settings-hint" style={{ marginTop: 6 }}>
-                  Untuk <strong>CapCut</strong>, pilih{' '}
-                  <strong>PNG (RGBA)</strong> — alpha langsung terbaca. ProRes
-                  4444 untuk Adobe Stock/Premiere/DaVinci.
-                </div>
-              </div>
-            )}
-
-            <div className="settings-hint" style={{ marginTop: 8 }}>
-              Output:{' '}
-              <strong style={{ color: 'var(--text)' }}>{outputSummary}</strong>
             </div>
           </div>
         </>
