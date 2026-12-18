@@ -1,6 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { IframeRunner } from '../core/IframeRunner.js';
 import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
+import {
+  exportTransparentWithFFmpeg,
+  exportTransparentPngZip,
+} from '../core/ffmpegTransparent.js';
 
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
@@ -47,8 +51,9 @@ export function useVideoExporter() {
       height,
       fps,
       duration,
-      format,
-      transparent,
+      format = 'mp4',
+      transparent = false,
+      transparentMethod = 'prores4444',
       seed = 1,
     } = opts;
 
@@ -76,21 +81,100 @@ export function useVideoExporter() {
     setIsRendering(true);
     cancelRef.current = false;
 
-    const totalFrames = Math.max(1, Math.round(duration * fps));
-    setProgress({ current: 0, total: totalFrames, phase: 'init' });
-
-    // Normalisasi format: hanya mp4 atau mov.
-    const normalizedFormat = format === 'mov' ? 'mov' : 'mp4';
-
-    // H.264 tidak mendukung alpha.
-    // Jika user pilih transparan, otomatis pakai Green Screen #00FF00.
-    const greenScreen = !!transparent;
-
     let runner = null;
     let encoder = null;
 
     try {
-      setProgress((p) => ({ ...p, phase: 'loading-iframe' }));
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp =
+        `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+        `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+
+      // ============================================================
+      // ROUTE 1: Transparan asli via FFmpeg.wasm
+      // ============================================================
+      if (transparent && (transparentMethod === 'prores4444' || transparentMethod === 'mov-png')) {
+        setProgress({ current: 0, total: 1, phase: 'loading-ffmpeg' });
+
+        const codec = transparentMethod === 'prores4444' ? 'prores4444' : 'mov-png';
+        const { blob, meta } = await exportTransparentWithFFmpeg({
+          code,
+          width,
+          height,
+          fps,
+          duration,
+          seed,
+          codec,
+          onProgress: (p) => setProgress(p),
+          isCancelled: () => cancelRef.current,
+        });
+
+        if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
+
+        const url = URL.createObjectURL(blob);
+        objectUrlRef.current = url;
+
+        const codecTag =
+          transparentMethod === 'prores4444' ? 'prores4444' : 'png-alpha';
+        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-${codecTag}.mov`;
+
+        const fullMeta = { ...meta, filename };
+        setOutputUrl(url);
+        setOutputMeta(fullMeta);
+        setProgress({ current: 1, total: 1, phase: 'done' });
+
+        return { blob, meta: fullMeta };
+      }
+
+      // ============================================================
+      // ROUTE 2: Transparan PNG Sequence ZIP
+      // ============================================================
+      if (transparent && transparentMethod === 'png-zip') {
+        const { blob, meta } = await exportTransparentPngZip({
+          code,
+          width,
+          height,
+          fps,
+          duration,
+          seed,
+          onProgress: (p) => setProgress(p),
+          isCancelled: () => cancelRef.current,
+        });
+
+        if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
+
+        const url = URL.createObjectURL(blob);
+        objectUrlRef.current = url;
+
+        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-png-sequence.zip`;
+        const fullMeta = { ...meta, filename };
+        setOutputUrl(url);
+        setOutputMeta(fullMeta);
+        setProgress({ current: 1, total: 1, phase: 'done' });
+
+        return { blob, meta: fullMeta };
+      }
+
+      // ============================================================
+      // ROUTE 3: Native WebCodecs (MP4 opaque / MP4 green screen / WebM alpha)
+      // ============================================================
+      let nativeFormat = 'mp4';
+      let greenScreen = false;
+
+      if (transparent && transparentMethod === 'webm-alpha') {
+        nativeFormat = 'webm';
+        greenScreen = false;
+      } else if (transparent && transparentMethod === 'greenscreen') {
+        nativeFormat = 'mp4';
+        greenScreen = true;
+      } else {
+        nativeFormat = 'mp4';
+        greenScreen = false;
+      }
+
+      const totalFrames = Math.max(1, Math.round(duration * fps));
+      setProgress({ current: 0, total: totalFrames, phase: 'loading-iframe' });
 
       runner = new IframeRunner(code, width, height, {
         transparent: !!transparent,
@@ -101,35 +185,30 @@ export function useVideoExporter() {
       if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
 
       let usedFallback = false;
-
       try {
         encoder = await createEncoder({
           width,
           height,
           fps,
-          format: normalizedFormat,
+          format: nativeFormat,
           transparent: !!transparent,
           greenScreen,
         });
         console.info('[vynora] Encoder: WebCodecs (mediabunny)');
       } catch (err) {
-        console.warn(
-          '[vynora] WebCodecs gagal, fallback ke MediaRecorder:',
-          err.message
-        );
+        console.warn('[vynora] WebCodecs gagal, fallback MediaRecorder:', err.message);
         encoder = await createFallbackRecorder({
           width,
           height,
           fps,
-          format: normalizedFormat,
+          format: nativeFormat,
           transparent: !!transparent,
           greenScreen,
         });
         usedFallback = true;
-        console.info('[vynora] Encoder: MediaRecorder (fallback)');
       }
 
-      setProgress((p) => ({ ...p, phase: 'encoding' }));
+      setProgress({ current: 0, total: totalFrames, phase: 'encoding' });
       const frameDur = 1 / fps;
 
       for (let i = 0; i < totalFrames; i++) {
@@ -152,23 +231,18 @@ export function useVideoExporter() {
 
       setProgress((p) => ({ ...p, phase: 'finalizing' }));
       const blob = await encoder.finalize();
-
-      if (!blob || blob.size === 0) {
-        throw new Error('Encoder menghasilkan file kosong.');
-      }
+      if (!blob || blob.size === 0) throw new Error('Encoder menghasilkan file kosong.');
 
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
 
-      const now = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      const stamp =
-        `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-        `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-
-      const ext = normalizedFormat === 'mov' ? 'mov' : 'mp4';
-      const greenTag = greenScreen ? '-greenscreen' : '';
-      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${greenTag}.${ext}`;
+      const ext = nativeFormat;
+      const tag = greenScreen
+        ? '-greenscreen'
+        : nativeFormat === 'webm'
+        ? '-alpha'
+        : '';
+      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${tag}.${ext}`;
 
       const meta = {
         type: 'video',
@@ -178,22 +252,17 @@ export function useVideoExporter() {
         height,
         fps,
         duration,
-        // File H.264 tidak punya alpha channel.
-        transparent: false,
+        transparent: nativeFormat === 'webm' && !!transparent,
         greenScreen,
         filename,
         usedFallback,
         seed,
-        adobeReady: true,
+        adobeReady: nativeFormat === 'mp4',
       };
 
       setOutputUrl(url);
       setOutputMeta(meta);
-      setProgress({
-        current: totalFrames,
-        total: totalFrames,
-        phase: 'done',
-      });
+      setProgress({ current: totalFrames, total: totalFrames, phase: 'done' });
 
       return { blob, meta };
     } catch (e) {
