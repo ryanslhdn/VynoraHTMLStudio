@@ -315,7 +315,9 @@ export default function App() {
         format: settings.format === 'mov' ? 'mov' : 'mp4',
         transparent: settings.transparent,
         transparentCodec: 'mov-png',
-        removeBackground: settings.removeBackground ?? true,
+        // htmlTransform sudah menghapus background solid di level canvas,
+        // jadi matikan removeBackground agar tidak double-clearing.
+        removeBackground: false,
         seed: settings.seed ?? 1,
       });
     } else {
@@ -367,7 +369,7 @@ export default function App() {
         format: 'mov',
         transparent: true,
         transparentCodec: 'mov-png',
-        removeBackground: settings.removeBackground ?? true,
+        removeBackground: false,
         label: 'MOV PNG RGBA Alpha',
       },
       {
@@ -375,7 +377,7 @@ export default function App() {
         format: 'mov',
         transparent: true,
         transparentCodec: 'prores4444',
-        removeBackground: settings.removeBackground ?? true,
+        removeBackground: false,
         label: 'MOV ProRes 4444 Alpha',
       },
       {
@@ -420,7 +422,7 @@ export default function App() {
           format: job.format,
           transparent: job.transparent,
           transparentCodec: job.transparentCodec || 'mov-png',
-          removeBackground: job.removeBackground ?? settings.removeBackground ?? true,
+          removeBackground: false,
           seed: settings.seed ?? 1,
         });
       } else {
