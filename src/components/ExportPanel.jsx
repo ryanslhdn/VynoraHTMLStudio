@@ -16,11 +16,13 @@ import {
   Dices,
   Package,
   FileText,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   RESOLUTIONS,
   IMAGE_RESOLUTIONS,
   FPS_OPTIONS,
+  TRANSPARENT_METHODS,
   validateAdobeStock,
 } from '../presets/adobeStock.js';
 import { formatBytes } from '../utils/format.js';
@@ -79,12 +81,25 @@ export default function ExportPanel({
     onSeedChange?.(nextSeed);
   }
 
-  const videoFormat = settings.format === 'mov' ? 'mov' : 'mp4';
+  const activeMethod = useMemo(
+    () =>
+      TRANSPARENT_METHODS.find((m) => m.key === settings.transparentMethod) ||
+      TRANSPARENT_METHODS[0],
+    [settings.transparentMethod]
+  );
 
   const videoOutputDesc = useMemo(() => {
-    const base = videoFormat === 'mov' ? 'MOV (H.264)' : 'MP4 (H.264)';
-    return settings.transparent ? `${base} · Green Screen #00FF00` : base;
-  }, [videoFormat, settings.transparent]);
+    if (!settings.transparent) {
+      return 'MP4 (H.264) · Opaque';
+    }
+    return `${activeMethod.label} · ${activeMethod.format.toUpperCase()}`;
+  }, [settings.transparent, activeMethod]);
+
+  const needsFFmpeg =
+    settings.transparent &&
+    (settings.transparentMethod === 'prores4444' ||
+      settings.transparentMethod === 'mov-png' ||
+      settings.transparentMethod === 'png-zip');
 
   return (
     <div className="card">
@@ -119,7 +134,6 @@ export default function ExportPanel({
         </div>
       </div>
 
-      {/* Mode switcher */}
       <div className="settings-section" style={{ paddingBottom: 10 }}>
         <div className="mode-tabs">
           <button
@@ -141,7 +155,6 @@ export default function ExportPanel({
         </div>
       </div>
 
-      {/* Seed */}
       <div className="settings-section">
         <div className="settings-label">
           <Dices size={12} />
@@ -178,7 +191,6 @@ export default function ExportPanel({
 
       {mode === 'video' ? (
         <>
-          {/* Duration */}
           <div className="settings-section">
             <div className="settings-label">
               <Clock size={12} />
@@ -231,7 +243,6 @@ export default function ExportPanel({
             </div>
           </div>
 
-          {/* Resolution */}
           <div className="settings-section">
             <div className="settings-label">
               <Monitor size={12} />
@@ -256,7 +267,6 @@ export default function ExportPanel({
             </div>
           </div>
 
-          {/* Frame Rate */}
           <div className="settings-section">
             <div className="settings-label">
               <Film size={12} />
@@ -275,18 +285,23 @@ export default function ExportPanel({
             </div>
           </div>
 
-          {/* Transparent Background */}
+          {/* Transparent */}
           <div className="settings-section">
             <div className="settings-label">
               <Droplet size={12} />
-              Transparent Background (Chroma Key)
+              Transparent Background
             </div>
             <div className="segmented">
               <button
                 className={`segmented-item ${settings.transparent ? 'active' : ''}`}
-                onClick={() => update({ transparent: true })}
+                onClick={() =>
+                  update({
+                    transparent: true,
+                    transparentMethod: settings.transparentMethod || 'prores4444',
+                  })
+                }
               >
-                Yes
+                Yes (True Alpha)
               </button>
               <button
                 className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
@@ -297,45 +312,76 @@ export default function ExportPanel({
             </div>
 
             {settings.transparent && (
-              <div className="settings-hint">
-                Format MP4/MOV memakai codec H.264 yang tidak mendukung alpha
-                channel. Vynora otomatis pakai <strong>Green Screen (#00FF00)</strong>{' '}
-                agar file tetap valid Adobe Stock dan bisa di-chroma key di editor
-                (Premiere, After Effects, DaVinci).
-              </div>
+              <>
+                <div style={{ marginTop: 10 }}>
+                  <div className="settings-label" style={{ marginBottom: 8 }}>
+                    <Layers size={12} />
+                    Metode Transparan
+                  </div>
+                  <div className="pill-group">
+                    {TRANSPARENT_METHODS.map((m) => (
+                      <button
+                        key={m.key}
+                        className={`pill ${
+                          settings.transparentMethod === m.key ? 'active' : ''
+                        }`}
+                        onClick={() =>
+                          update({ transparentMethod: m.key })
+                        }
+                        title={m.desc}
+                      >
+                        {m.label}
+                        {m.adobeStock && (
+                          <CheckCircle2 size={11} />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="settings-hint" style={{ marginTop: 8 }}>
+                    {activeMethod.desc}
+                    {needsFFmpeg && (
+                      <>
+                        {' '}
+                        <strong>Proses memakai FFmpeg.wasm di browser</strong>{' '}
+                        (lebih lambat dari native, tapi menghasilkan alpha
+                        asli).
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
             )}
           </div>
 
-          {/* Format Video: MP4 & MOV (Adobe Stock supported) */}
+          {/* Format Video */}
           <div className="settings-section">
             <div className="settings-label">
               <FileVideo size={12} />
-              Format Video (Adobe Stock)
+              Output Video
             </div>
-            <div className="segmented">
-              <button
-                className={`segmented-item ${videoFormat === 'mp4' ? 'active' : ''}`}
-                onClick={() => update({ format: 'mp4' })}
-              >
-                .mp4
-              </button>
-              <button
-                className={`segmented-item ${videoFormat === 'mov' ? 'active' : ''}`}
-                onClick={() => update({ format: 'mov' })}
-              >
-                .mov
-              </button>
+            <div className="settings-hint" style={{ marginTop: 0 }}>
+              <strong style={{ color: 'var(--text)' }}>{videoOutputDesc}</strong>
             </div>
-            <div className="settings-hint">
-              Adobe Stock menerima <strong>MOV, MP4, MPG, AVI</strong> (codec
-              disarankan H.264/ProRes/PNG). Vynora mengekspor{' '}
-              <strong>{videoOutputDesc}</strong> secara native di browser.
-            </div>
+            {!settings.transparent && (
+              <div className="segmented" style={{ marginTop: 8 }}>
+                <button
+                  className={`segmented-item ${settings.format !== 'mov' ? 'active' : ''}`}
+                  onClick={() => update({ format: 'mp4' })}
+                >
+                  .mp4 (H.264)
+                </button>
+                <button
+                  className={`segmented-item ${settings.format === 'mov' ? 'active' : ''}`}
+                  onClick={() => update({ format: 'mov' })}
+                >
+                  .mov (H.264)
+                </button>
+              </div>
+            )}
           </div>
         </>
       ) : (
         <>
-          {/* Capture time */}
           <div className="settings-section">
             <div className="settings-label">
               <Camera size={12} />
@@ -381,12 +427,10 @@ export default function ExportPanel({
               </button>
             </div>
             <div className="settings-hint">
-              Frame diambil pada detik ini (simulasi 60fps dari 0 agar akurat
-              untuk physics &amp; PRNG).
+              Frame diambil pada detik ini (simulasi 60fps dari 0 agar akurat).
             </div>
           </div>
 
-          {/* Image format */}
           <div className="settings-section">
             <div className="settings-label">
               <Layers size={12} />
@@ -417,14 +461,7 @@ export default function ExportPanel({
             </div>
 
             {settings.imageFormat === 'png' && (
-              <div
-                style={{
-                  marginTop: 10,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label
                   style={{
                     display: 'flex',
@@ -440,20 +477,16 @@ export default function ExportPanel({
                     type="checkbox"
                     style={{ marginTop: 2 }}
                     checked={settings.skipSolidBg ?? true}
-                    onChange={(e) =>
-                      update({ skipSolidBg: e.target.checked })
-                    }
+                    onChange={(e) => update({ skipSolidBg: e.target.checked })}
                   />
                   <span>
                     <strong style={{ color: 'var(--text)' }}>
                       Auto-skip background penuh (Direkomendasikan)
                     </strong>
                     <br />
-                    Melewati <code>fillRect(0,0,w,h)</code> opak &amp; vignette
-                    full-screen agar transparansi native.
+                    Melewati <code>fillRect(0,0,w,h)</code> opak agar transparansi native.
                   </span>
                 </label>
-
                 <label
                   style={{
                     display: 'flex',
@@ -469,9 +502,7 @@ export default function ExportPanel({
                     type="checkbox"
                     style={{ marginTop: 2 }}
                     checked={settings.chromaKeyBg ?? false}
-                    onChange={(e) =>
-                      update({ chromaKeyBg: e.target.checked })
-                    }
+                    onChange={(e) => update({ chromaKeyBg: e.target.checked })}
                   />
                   <span>
                     Chroma Key cadangan (soft flood-fill)
@@ -483,7 +514,6 @@ export default function ExportPanel({
             )}
           </div>
 
-          {/* Image resolution */}
           <div className="settings-section">
             <div className="settings-label">
               <Monitor size={12} />
@@ -493,9 +523,7 @@ export default function ExportPanel({
               {IMAGE_RESOLUTIONS.map((r) => (
                 <button
                   key={r.key}
-                  className={`pill ${
-                    settings.resKey === r.key ? 'active' : ''
-                  }`}
+                  className={`pill ${settings.resKey === r.key ? 'active' : ''}`}
                   onClick={() =>
                     update({
                       resKey: r.key,
@@ -542,8 +570,7 @@ export default function ExportPanel({
               <div className="settings-section">
                 <div className="settings-label">
                   <Sparkles size={12} />
-                  JPEG Quality:{' '}
-                  {Math.round((settings.imageQuality ?? 0.95) * 100)}%
+                  JPEG Quality: {Math.round((settings.imageQuality ?? 0.95) * 100)}%
                 </div>
                 <input
                   type="range"
@@ -574,7 +601,6 @@ export default function ExportPanel({
         </div>
       )}
 
-      {/* Footer */}
       <div className="render-footer">
         <div className="render-info">
           {settings.width}×{settings.height}
@@ -615,7 +641,7 @@ export default function ExportPanel({
               title="Export MP4 + MOV + PNG + JPEG berurutan (auto-download)"
             >
               <Package size={12} />
-              <span className="btn-label">Batch (MP4+MOV+PNG+JPG)</span>
+              <span className="btn-label">Batch Export (4 file)</span>
             </button>
           )}
         </div>
