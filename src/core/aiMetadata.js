@@ -1,18 +1,18 @@
 // src/core/aiMetadata.js
 // AI-powered metadata enhancement untuk Adobe Stock.
-// Mendukung:
-// - Google Gemini (Interactions API, model gemini-3.8-flash)
-// - OpenAI (Chat Completions, model gpt-4o-mini)
+// Mendukung Google Gemini (Interactions API + fallback generateContent)
+// dan OpenAI Chat Completions.
 //
-// API key disimpan di localStorage (terpisah dari draft utama),
-// tidak pernah dikirim ke server manapun selain provider AI pilihan user.
+// API key disimpan di localStorage browser user dan hanya dikirim
+// ke provider AI yang dipilih.
 
 const AI_CONFIG_KEY = 'vynora_ai_config_v1';
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
 // ============================================================
-// CONFIG LOAD / SAVE (dengan migrasi model deprecated)
+// CONFIG LOAD / SAVE
 // ============================================================
 
 export function loadAIConfig() {
@@ -22,14 +22,15 @@ export function loadAIConfig() {
       return { provider: 'gemini', apiKey: '', model: '' };
     }
     const parsed = JSON.parse(raw);
-    let model = parsed.model || '';
     const provider = parsed.provider || 'gemini';
+    let model = parsed.model || '';
 
-    // Migrasi otomatis: model Gemini deprecated di-null-kan agar pakai default baru
+    // Migrasi otomatis: model Gemini lama/deprecated dikosongkan
+    // agar memakai default terbaru (gemini-3.8-flash).
     if (
       provider === 'gemini' &&
       model &&
-      /gemini-(1\.\d|2\.0|2\.5|3\.0|3\.5)/i.test(model)
+      /gemini-(1\.\d|2\.0|2\.5)/i.test(model)
     ) {
       model = '';
     }
@@ -51,7 +52,7 @@ export function saveAIConfig(config) {
 }
 
 // ============================================================
-// HELPER: capture preview canvas → base64 (downscaled)
+// CAPTURE PREVIEW CANVAS → BASE64
 // ============================================================
 
 export function capturePreviewBase64(canvas, maxSide = 768) {
@@ -63,7 +64,9 @@ export function capturePreviewBase64(canvas, maxSide = 768) {
     const c2 = document.createElement('canvas');
     c2.width = w;
     c2.height = h;
-    c2.getContext('2d').drawImage(canvas, 0, 0, w, h);
+    const ctx = c2.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(canvas, 0, 0, w, h);
     return c2.toDataURL('image/png', 0.85).split(',')[1];
   } catch {
     return null;
@@ -82,18 +85,18 @@ Rules:
 - Description: 1-2 sentences describing visuals + usage context.
 - Keywords: max 49, comma-separated, ordered by importance. Include subject, style, color, mood, format, usage context.
 - Buyers search: subject ("particles", "spiral"), style ("neon", "minimal", "3d"), mood ("cinematic", "futuristic"), usage ("corporate", "business"), format ("4k", "motion graphics", "video background").
-- Return ONLY valid JSON: {"title": "...", "description": "...", "keywords": "..."}
-- No markdown, no code fences, no commentary. JSON object only.`;
+- Return ONLY valid JSON with this exact shape: {"title": "...", "description": "...", "keywords": "..."}
+- No markdown, no code fences, no explanation before or after the JSON.`;
 
 function buildUserPrompt({ code, settings, mode, baseMetadata }) {
   const meta =
     mode === 'image'
-      ? `Still image, ${settings.width}×${settings.height}, ${
+      ? `Still image, ${settings.width}x${settings.height}, ${
           settings.imageFormat === 'png' && settings.transparent
             ? 'transparent background'
             : 'with background'
         }`
-      : `Video, ${settings.width}×${settings.height}, ${settings.fps}fps, ${
+      : `Video, ${settings.width}x${settings.height}, ${settings.fps}fps, ${
           settings.duration
         }s, ${settings.transparent ? 'transparent (alpha)' : 'opaque background'}`;
 
@@ -110,7 +113,7 @@ Baseline heuristic guess (improve on this):
 - Colors detected: ${baseMetadata.features.colors.palette.join(', ') || 'none'}
 - Styles detected: ${baseMetadata.features.styles.join(', ') || 'none'}
 
-Code snippet (for context — do NOT include technical terms in metadata):
+Code snippet (for context, do NOT include technical terms in metadata):
 \`\`\`html
 ${codeSnippet}
 \`\`\`
@@ -119,7 +122,7 @@ Look at the attached frame image if available. Generate title, description, and 
 }
 
 // ============================================================
-// JSON PARSER (toleran terhadap noise)
+// JSON PARSER
 // ============================================================
 
 function parseJsonResponse(text) {
@@ -142,7 +145,7 @@ function parseJsonResponse(text) {
     } catch {}
   }
 
-  // 3. Extract objek JSON pertama
+  // 3. Extract object JSON pertama
   const objMatch = trimmed.match(/\{[\s\S]*\}/);
   if (objMatch) {
     try {
@@ -193,7 +196,7 @@ async function callOpenAI({ apiKey, model, prompt, imageBase64 }) {
     const err = await res.json().catch(() => ({}));
     throw new Error(
       `OpenAI API error (${res.status}): ${
-        err?.error?.message || res.statusText
+        err?.error?.message || res.statusText || 'Unknown error'
       }`
     );
   }
@@ -204,17 +207,13 @@ async function callOpenAI({ apiKey, model, prompt, imageBase64 }) {
 }
 
 // ============================================================
-// GEMINI — Interactions API (schema 2026-05-20)
+// GEMINI HELPERS
 // ============================================================
 
-/**
- * Ekstrak teks dari response Interactions API.
- * Schema baru: { steps: [{ type: 'model_output', content: [{ type: 'text', text }] }] }
- * Fallback schema lama: { candidates: [{ content: { parts: [{ text }] } }] }
- */
 function extractGeminiText(data) {
   let text = '';
 
+  // Schema Interactions API baru: steps array
   if (Array.isArray(data?.steps)) {
     for (const step of data.steps) {
       if (step?.type === 'model_output' && Array.isArray(step.content)) {
@@ -224,24 +223,25 @@ function extractGeminiText(data) {
           }
         }
       }
-      // Beberapa varian schema menaruh di `step.output`
       if (!text && step?.output?.type === 'text' && step.output.text) {
         text += step.output.text;
       }
     }
   }
 
-  // Fallback schema lama
-  if (!text) {
-    const parts = data?.candidates?.[0]?.content?.parts;
-    if (Array.isArray(parts)) {
-      for (const p of parts) {
-        if (p?.text) text += p.text;
+  // Schema lama (generateContent / candidates)
+  if (!text && Array.isArray(data?.candidates)) {
+    for (const cand of data.candidates) {
+      const parts = cand?.content?.parts;
+      if (Array.isArray(parts)) {
+        for (const p of parts) {
+          if (p?.text) text += p.text;
+        }
       }
     }
   }
 
-  // Fallback super-generic
+  // Fallback umum
   if (!text && typeof data?.output_text === 'string') {
     text = data.output_text;
   }
@@ -250,12 +250,14 @@ function extractGeminiText(data) {
 }
 
 /**
- * Satu percobaan request ke Gemini Interactions API.
- * @param {boolean} useResponseFormat - jika true, sertakan response_format top-level
+ * Interactions API — key lewat query param agar tidak trigger CORS preflight.
+ * Tanpa header Api-Revision. Tanpa response_mime_type.
  */
-async function callGeminiOnce({ apiKey, model, prompt, imageBase64, useResponseFormat }) {
+async function callGeminiInteractions({ apiKey, model, prompt, imageBase64 }) {
   const m = model?.trim() || DEFAULT_GEMINI_MODEL;
-  const url = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(
+    apiKey
+  )}`;
 
   const input = [
     {
@@ -272,40 +274,27 @@ async function callGeminiOnce({ apiKey, model, prompt, imageBase64, useResponseF
     });
   }
 
-  const body = {
-    model: m,
-    input,
-    generation_config: {
-      temperature: 0.3,
-    },
-  };
-
-  // response_format di TOP-LEVEL (bukan di generation_config).
-  // Ini menggantikan response_mime_type yang sudah dihapus dari schema.
-  if (useResponseFormat) {
-    body.response_format = {
-      type: 'text',
-      mime_type: 'application/json',
-    };
-  }
-
   const res = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-      'Api-Revision': '2026-05-20',
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      model: m,
+      input,
+      generation_config: {
+        temperature: 0.3,
+      },
+    }),
   });
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     const message =
       err?.error?.message || res.statusText || `HTTP ${res.status}`;
-
-    // Lempar error dengan status code supaya caller bisa retry
-    const e = new Error(`Gemini Interactions API error (${res.status}): ${message}`);
+    const e = new Error(
+      `Gemini Interactions API error (${res.status}): ${message}`
+    );
     e.status = res.status;
     e.body = err;
     throw e;
@@ -313,72 +302,138 @@ async function callGeminiOnce({ apiKey, model, prompt, imageBase64, useResponseF
 
   const data = await res.json();
   const text = extractGeminiText(data);
-
   if (!text) {
-    throw new Error('Gemini tidak mengembalikan teks output.');
+    throw new Error('Gemini Interactions API tidak mengembalikan teks.');
   }
-
   return parseJsonResponse(text);
 }
 
 /**
- * Wrapper callGemini dengan auto-retry:
- * - Coba pertama dengan response_format (structured JSON output)
- * - Jika API menolak field response_format (400/422), retry tanpa response_format
- *   → andalkan prompt "Return ONLY valid JSON" + parser fallback.
+ * Fallback: generateContent API klasik (paling kompatibel di browser).
+ */
+async function callGeminiGenerateContent({ apiKey, model, prompt, imageBase64 }) {
+  const m = model?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    m
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const parts = [{ text: `${SYSTEM_PROMPT}\n\n${prompt}` }];
+  if (imageBase64) {
+    parts.push({
+      inline_data: {
+        mime_type: 'image/png',
+        data: imageBase64,
+      },
+    });
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        temperature: 0.3,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const message =
+      err?.error?.message || res.statusText || `HTTP ${res.status}`;
+    const e = new Error(
+      `Gemini generateContent error (${res.status}): ${message}`
+    );
+    e.status = res.status;
+    e.body = err;
+    throw e;
+  }
+
+  const data = await res.json();
+  const text = extractGeminiText(data);
+  if (!text) {
+    throw new Error('Gemini generateContent tidak mengembalikan teks.');
+  }
+  return parseJsonResponse(text);
+}
+
+/**
+ * Wrapper Gemini dengan strategi berlapis:
+ * 1) Interactions API dengan model utama (mis. gemini-3.8-flash)
+ * 2) Kalau gagal (CORS/404/400), coba generateContent dengan model yang sama
+ * 3) Kalau masih gagal, coba generateContent dengan model fallback
  */
 async function callGemini({ apiKey, model, prompt, imageBase64 }) {
+  const primaryModel = model?.trim() || DEFAULT_GEMINI_MODEL;
+
+  // Try 1: Interactions API
   try {
-    return await callGeminiOnce({
+    return await callGeminiInteractions({
       apiKey,
-      model,
+      model: primaryModel,
       prompt,
       imageBase64,
-      useResponseFormat: true,
     });
-  } catch (err) {
-    const status = err?.status;
-    const msg = String(err?.message || '');
-
-    // Retry hanya untuk kasus response_format / unknown parameter
-    const isSchemaRejection =
-      (status === 400 || status === 422) &&
-      /response_format|response_mime_type|unknown parameter|invalid.*field/i.test(msg);
-
-    if (!isSchemaRejection) throw err;
-
+  } catch (err1) {
     console.warn(
-      '[vynora] Gemini menolak response_format, retry tanpa field tersebut:',
-      msg
+      '[vynora] Interactions API gagal, coba generateContent:',
+      err1?.message
     );
+  }
 
-    return callGeminiOnce({
+  // Try 2: generateContent dengan model yang sama
+  try {
+    return await callGeminiGenerateContent({
       apiKey,
-      model,
+      model: primaryModel,
       prompt,
       imageBase64,
-      useResponseFormat: false,
     });
+  } catch (err2) {
+    console.warn(
+      '[vynora] generateContent model utama gagal, coba model fallback:',
+      err2?.message
+    );
+  }
+
+  // Try 3: generateContent dengan model fallback
+  try {
+    return await callGeminiGenerateContent({
+      apiKey,
+      model: DEFAULT_GEMINI_FALLBACK_MODEL,
+      prompt,
+      imageBase64,
+    });
+  } catch (err3) {
+    console.error('[vynora] Semua jalur Gemini gagal:', err3);
+    throw new Error(
+      `Gagal memanggil Gemini. Cek API key, koneksi internet, atau blokir CORS/ekstensi browser. Detail: ${
+        err3?.message || 'unknown'
+      }`
+    );
   }
 }
 
 // ============================================================
-// SANITIZER
+// SANITIZER RESULT
 // ============================================================
 
 function sanitizeResult(result, provider, model) {
   if (!result || typeof result !== 'object') {
-    throw new Error('Response AI tidak lengkap (bukan objek).');
+    throw new Error('Response AI tidak lengkap (bukan objek JSON).');
   }
   if (!result.title || !result.description || !result.keywords) {
-    throw new Error('Response AI tidak lengkap: title/description/keywords wajib ada.');
+    throw new Error(
+      'Response AI tidak lengkap: title, description, keywords wajib ada.'
+    );
   }
 
-  // Title: max 70 char
   let title = String(result.title).trim();
-  if (title.length > 70) title = title.slice(0, 67).trimEnd() + '...';
+  if (title.length > 70) {
+    title = title.slice(0, 67).trimEnd() + '...';
+  }
 
-  // Keywords: support array atau comma string
   let kwStr = result.keywords;
   if (Array.isArray(kwStr)) {
     kwStr = kwStr.join(', ');
@@ -404,16 +459,6 @@ function sanitizeResult(result, provider, model) {
 // MAIN ENHANCE FUNCTION
 // ============================================================
 
-/**
- * Enhance metadata pakai AI.
- * @param {object} args
- * @param {string} args.code
- * @param {object} args.settings
- * @param {'video'|'image'} args.mode
- * @param {object} args.baseMetadata - dari buildMetadata() di stockMetadata.js
- * @param {string|null} args.imageBase64 - base64 frame preview (opsional)
- * @param {{provider, apiKey, model}} args.config
- */
 export async function enhanceMetadataWithAI({
   code,
   settings,
