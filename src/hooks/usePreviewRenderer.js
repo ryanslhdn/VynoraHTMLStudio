@@ -23,6 +23,8 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
   const latestRef = useRef({ code, width, height, seed });
   latestRef.current = { code, width, height, seed };
 
+  // FIX: flag sync untuk guard (state isReady async, tidak bisa dipakai di callback sync)
+  const runnerReadyRef = useRef(false);
   const pendingSeekRef = useRef(null);
   const reinitBusyRef = useRef(false);
 
@@ -44,95 +46,72 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
     }
   }, [pw, ph]);
 
-  const fastForwardAndDraw = useCallback(
-    (runner, tSec) => {
-      try {
-        const targetMs = Math.max(0, tSec * 1000);
-        if (targetMs >= runner.lastTickMs - 1) {
-          runner.advanceTo(targetMs, 60);
-        } else {
-          // mundur tidak didukung advanceTo — dibatalkan oleh caller
-          return false;
-        }
-        drawCurrent();
-        return true;
-      } catch (e) {
-        setError(e.message);
-        return false;
-      }
-    },
-    [drawCurrent]
-  );
+  const recreateRunner = useCallback(async (targetSec) => {
+    if (reinitBusyRef.current) {
+      pendingSeekRef.current = targetSec;
+      return;
+    }
+    reinitBusyRef.current = true;
+    runnerReadyRef.current = false;
+    setIsReady(false);
+    setError(null);
 
-  // Recreate runner dengan target seek (dipakai untuk scrub mundur / reload)
-  const recreateRunner = useCallback(
-    async (targetSec) => {
-      if (reinitBusyRef.current) {
-        pendingSeekRef.current = targetSec;
+    if (runnerRef.current) {
+      try { runnerRef.current.destroy(); } catch {}
+      runnerRef.current = null;
+    }
+
+    const { code: c, width: w, height: h, seed: s } = latestRef.current;
+    if (!c?.trim()) {
+      reinitBusyRef.current = false;
+      return;
+    }
+
+    const { w: pw2, h: ph2 } = getPreviewSize(w, h);
+    const runner = new IframeRunner(c, pw2, ph2, {
+      transparent: false,
+      seed: s,
+    });
+    runnerRef.current = runner;
+
+    try {
+      await runner.ready();
+      if (runnerRef.current !== runner) return;
+
+      runnerReadyRef.current = true;
+      setIsReady(true);
+
+      const targetMs = Math.max(0, (targetSec ?? 0) * 1000);
+      if (targetMs > 0) {
+        const steps = Math.round(targetMs / (1000 / 60));
+        for (let i = 1; i <= steps; i++) {
+          runner.tickAtTime((i / 60) * 1000);
+          if (i % 30 === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+        runner.tickAtTime(targetMs);
+      }
+      drawCurrent();
+
+      if (pendingSeekRef.current !== null) {
+        const next = pendingSeekRef.current;
+        pendingSeekRef.current = null;
+        reinitBusyRef.current = false;
+        recreateRunner(next);
         return;
       }
-      reinitBusyRef.current = true;
-      setIsReady(false);
-      setError(null);
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      reinitBusyRef.current = false;
+    }
+  }, [drawCurrent]);
 
-      if (runnerRef.current) {
-        try { runnerRef.current.destroy(); } catch {}
-        runnerRef.current = null;
-      }
-
-      const { code: c, width: w, height: h, seed: s } = latestRef.current;
-      if (!c?.trim()) {
-        reinitBusyRef.current = false;
-        return;
-      }
-
-      const { w: pw2, h: ph2 } = getPreviewSize(w, h);
-      const runner = new IframeRunner(c, pw2, ph2, {
-        transparent: false,
-        seed: s,
-      });
-      runnerRef.current = runner;
-
-      try {
-        await runner.ready();
-        if (runnerRef.current !== runner) return;
-
-        const targetMs = Math.max(0, (targetSec ?? 0) * 1000);
-        if (targetMs > 0) {
-          // fast-forward untuk stateful animation
-          const steps = Math.round(targetMs / (1000 / 60));
-          for (let i = 1; i <= steps; i++) {
-            runner.tickAtTime((i / 60) * 1000);
-            if (i % 30 === 0) await new Promise((r) => setTimeout(r, 0));
-          }
-          runner.tickAtTime(targetMs);
-        }
-
-        setIsReady(true);
-        drawCurrent();
-
-        // Cek jika ada pending seek baru selama proses
-        if (pendingSeekRef.current !== null) {
-          const next = pendingSeekRef.current;
-          pendingSeekRef.current = null;
-          reinitBusyRef.current = false;
-          recreateRunner(next);
-          return;
-        }
-      } catch (e) {
-        setError(e?.message || String(e));
-      } finally {
-        reinitBusyRef.current = false;
-      }
-    },
-    [drawCurrent]
-  );
-
+  // Main effect — recreate runner saat code/size/seed/reload berubah
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
-      // Destroy lama
+      runnerReadyRef.current = false;
       if (runnerRef.current) {
         try { runnerRef.current.destroy(); } catch {}
         runnerRef.current = null;
@@ -153,7 +132,18 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
       try {
         await runner.ready();
         if (cancelled || runnerRef.current !== runner) return;
+        runnerReadyRef.current = true;
         setIsReady(true);
+
+        // FIX: apply pending seek yang di-queue selama iframe loading
+        const pending = pendingSeekRef.current;
+        if (pending !== null) {
+          pendingSeekRef.current = null;
+          const targetMs = Math.max(0, pending * 1000);
+          if (targetMs >= runner.lastTickMs - 1) {
+            try { runner.advanceTo(targetMs, 60); } catch {}
+          }
+        }
         drawCurrent();
       } catch (e) {
         if (!cancelled) setError(e?.message || String(e));
@@ -162,6 +152,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
 
     return () => {
       cancelled = true;
+      runnerReadyRef.current = false;
       if (runnerRef.current) {
         try { runnerRef.current.destroy(); } catch {}
         runnerRef.current = null;
@@ -170,16 +161,38 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, width, height, seed, reloadToken]);
 
-  // Scrub: maju per frame jika tSec >= lastTick, mundur = recreate + fast-forward
+  const fastForwardAndDraw = useCallback(
+    (runner, tSec) => {
+      try {
+        const targetMs = Math.max(0, tSec * 1000);
+        if (targetMs >= runner.lastTickMs - 1) {
+          const ok = runner.advanceTo(targetMs, 60);
+          if (!ok) return false;
+        } else {
+          return false;
+        }
+        drawCurrent();
+        return true;
+      } catch (e) {
+        setError(e.message);
+        return false;
+      }
+    },
+    [drawCurrent]
+  );
+
+  // FIX: guard runner ready, queue pending seek jika belum siap
   const scrubTo = useCallback(
     (tSec) => {
       const runner = runnerRef.current;
-      if (!runner) return;
+      if (!runner || !runnerReadyRef.current || !runner.readyState) {
+        pendingSeekRef.current = tSec;
+        return;
+      }
       const targetMs = Math.max(0, tSec * 1000);
       if (targetMs >= runner.lastTickMs - 1) {
         fastForwardAndDraw(runner, tSec);
       } else {
-        // mundur — recreate dengan target
         recreateRunner(tSec);
       }
     },
@@ -190,17 +203,11 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
     setReloadToken((t) => t + 1);
   }, []);
 
-  const getPreviewDimensions = useCallback(() => {
-    const { w, h } = getPreviewSize(latestRef.current.width, latestRef.current.height);
-    return { w, h };
-  }, []);
-
   return {
     previewCanvasRef,
     isReady,
     error,
     scrubTo,
     reload,
-    getPreviewDimensions,
   };
 }
