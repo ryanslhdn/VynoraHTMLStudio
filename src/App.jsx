@@ -223,9 +223,9 @@ export default function App() {
   }, [preview.isReady]);
 
   const handleScrub = useCallback(
-    (t) => {
+    (t, opts) => {
       setCurrentTime(t);
-      preview.scrubTo(t);
+      preview.scrubTo(t, opts);
       if (exportMode === 'image') {
         setSettings((s) => ({ ...s, captureTime: Number(t.toFixed(2)) }));
       }
