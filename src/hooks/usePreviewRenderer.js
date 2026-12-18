@@ -13,17 +13,16 @@ function getPreviewSize(width, height) {
   };
 }
 
-export function usePreviewRenderer({ code, width, height, seed = 1 }) {
+export function usePreviewRenderer({ code, width, height, seed = 1, transparent = false }) {
   const runnerRef = useRef(null);
   const previewCanvasRef = useRef(null);
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState(null);
   const [reloadToken, setReloadToken] = useState(0);
 
-  const latestRef = useRef({ code, width, height, seed });
-  latestRef.current = { code, width, height, seed };
+  const latestRef = useRef({ code, width, height, seed, transparent });
+  latestRef.current = { code, width, height, seed, transparent };
 
-  // FIX: flag sync untuk guard (state isReady async, tidak bisa dipakai di callback sync)
   const runnerReadyRef = useRef(false);
   const pendingSeekRef = useRef(null);
   const reinitBusyRef = useRef(false);
@@ -61,7 +60,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
       runnerRef.current = null;
     }
 
-    const { code: c, width: w, height: h, seed: s } = latestRef.current;
+    const { code: c, width: w, height: h, seed: s, transparent: tr } = latestRef.current;
     if (!c?.trim()) {
       reinitBusyRef.current = false;
       return;
@@ -69,7 +68,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
 
     const { w: pw2, h: ph2 } = getPreviewSize(w, h);
     const runner = new IframeRunner(c, pw2, ph2, {
-      transparent: false,
+      transparent: tr,
       seed: s,
     });
     runnerRef.current = runner;
@@ -106,7 +105,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
     }
   }, [drawCurrent]);
 
-  // Main effect — recreate runner saat code/size/seed/reload berubah
+  // Main effect — recreate runner saat code/size/seed/transparent/reload berubah
   useEffect(() => {
     let cancelled = false;
 
@@ -124,7 +123,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
 
       const { w, h } = getPreviewSize(width, height);
       const runner = new IframeRunner(code, w, h, {
-        transparent: false,
+        transparent,
         seed,
       });
       runnerRef.current = runner;
@@ -135,7 +134,6 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
         runnerReadyRef.current = true;
         setIsReady(true);
 
-        // FIX: apply pending seek yang di-queue selama iframe loading
         const pending = pendingSeekRef.current;
         if (pending !== null) {
           pendingSeekRef.current = null;
@@ -159,7 +157,7 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, width, height, seed, reloadToken]);
+  }, [code, width, height, seed, transparent, reloadToken]);
 
   const fastForwardAndDraw = useCallback(
     (runner, tSec) => {
@@ -181,7 +179,6 @@ export function usePreviewRenderer({ code, width, height, seed = 1 }) {
     [drawCurrent]
   );
 
-  // FIX: guard runner ready, queue pending seek jika belum siap
   const scrubTo = useCallback(
     (tSec) => {
       const runner = runnerRef.current;
