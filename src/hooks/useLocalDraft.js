@@ -1,12 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'vynora_draft_v1';
 
-export function useLocalDraft(initialState) {
-  const [restored, setRestored] = useState(false);
-  const initializedRef = useRef(false);
-
-  // Load sekali saat mount
+export function useLocalDraft() {
   const [draft] = useState(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -19,23 +15,19 @@ export function useLocalDraft(initialState) {
     }
   });
 
-  if (!initializedRef.current) {
-    initializedRef.current = true;
-    if (draft) setTimeout(() => setRestored(true), 0);
-  }
-
-  const save = (payload) => {
+  // FIX: useCallback agar identity stabil → effect auto-save tidak rerun tiap render
+  const save = useCallback((payload) => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ ...payload, savedAt: Date.now() })
       );
     } catch {}
-  };
+  }, []);
 
-  const clear = () => {
+  const clear = useCallback(() => {
     try { localStorage.removeItem(STORAGE_KEY); } catch {}
-  };
+  }, []);
 
-  return { draft, save, clear, restored };
+  return { draft, save, clear };
 }
