@@ -8,18 +8,6 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '../utils/format.js';
 
-/**
- * Overlay modal untuk menampilkan proses export (video / image).
- *
- * Props:
- * - mode: 'video' | 'image'
- * - progress: { current, total, phase }
- * - outputUrl: string | null
- * - outputMeta: object | null
- * - error: string | null
- * - onClose: () => void
- * - onCancel: () => void
- */
 export default function ProgressOverlay({
   mode = 'video',
   progress = { current: 0, total: 0, phase: 'idle' },
@@ -49,7 +37,6 @@ export default function ProgressOverlay({
     }[progress.phase] || 'Memproses…';
 
   const isImage = outputMeta?.type === 'image' || mode === 'image';
-
   const canDismiss = Boolean(error || outputUrl);
 
   return (
@@ -61,7 +48,6 @@ export default function ProgressOverlay({
     >
       <div className="overlay-card" onClick={(e) => e.stopPropagation()}>
         {error ? (
-          /* ===== ERROR STATE ===== */
           <>
             <div className="overlay-icon danger">
               <XCircle size={24} />
@@ -76,7 +62,6 @@ export default function ProgressOverlay({
             </div>
           </>
         ) : outputUrl && outputMeta ? (
-          /* ===== SUCCESS STATE ===== */
           <>
             <div className="overlay-icon success">
               <CheckCircle2 size={24} />
@@ -119,8 +104,29 @@ export default function ProgressOverlay({
                   <span className="meta-chip">{outputMeta.fps} FPS</span>
                   <span className="meta-chip">{outputMeta.duration}s</span>
                   <span className="meta-chip">.{outputMeta.format}</span>
-                  {outputMeta.transparent && (
-                    <span className="meta-chip">Alpha</span>
+                  {outputMeta.greenScreen && (
+                    <span
+                      className="meta-chip"
+                      style={{
+                        background: 'rgba(0, 255, 0, 0.1)',
+                        borderColor: 'rgba(0, 255, 0, 0.3)',
+                        color: '#4ade80',
+                      }}
+                    >
+                      Green Screen
+                    </span>
+                  )}
+                  {outputMeta.adobeReady && (
+                    <span
+                      className="meta-chip"
+                      style={{
+                        background: 'var(--accent-subtle)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent-hover)',
+                      }}
+                    >
+                      Adobe Stock
+                    </span>
                   )}
                 </>
               )}
@@ -165,7 +171,6 @@ export default function ProgressOverlay({
             </div>
           </>
         ) : (
-          /* ===== PROGRESS STATE ===== */
           <>
             <div className="overlay-icon">
               <Loader2 size={24} className="spinner" />
