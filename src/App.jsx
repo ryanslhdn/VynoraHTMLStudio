@@ -49,7 +49,9 @@ const DEFAULT_IMAGE_RES_BY_ASPECT = {
 const DEFAULT_SETTINGS = {
   duration: 10,
   fps: 60,
-  videoFormat: 'mp4', // 'mp4' | 'mov-alpha' | 'mp4-greenscreen'
+  format: 'mp4', // 'mp4' | 'mov'
+  transparent: false,
+  transparentCodec: 'prores4444', // 'prores4444' | 'mov-png'
   imageFormat: 'png',
   imageQuality: 0.95,
   captureTime: 0,
@@ -65,17 +67,12 @@ const DEFAULT_SETTINGS = {
 function normalizeDraftSettings(draftSettings) {
   const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
 
-  // Migrasi draft lama ke videoFormat baru
-  if (!['mp4', 'mov-alpha', 'mp4-greenscreen'].includes(s.videoFormat)) {
-    if (s.transparentMethod === 'prores4444') {
-      s.videoFormat = 'mov-alpha';
-    } else if (s.transparentMethod === 'greenscreen' || s.transparent) {
-      s.videoFormat = 'mp4-greenscreen';
-    } else {
-      s.videoFormat = 'mp4';
-    }
+  if (s.format !== 'mp4' && s.format !== 'mov') {
+    s.format = s.transparent ? 'mov' : 'mp4';
   }
-
+  if (s.transparentCodec !== 'prores4444' && s.transparentCodec !== 'mov-png') {
+    s.transparentCodec = 'prores4444';
+  }
   if (!['png', 'jpeg'].includes(s.imageFormat)) {
     s.imageFormat = 'png';
   }
@@ -304,7 +301,9 @@ export default function App() {
         height: settings.height,
         fps: settings.fps,
         duration: settings.duration,
-        videoFormat: settings.videoFormat || 'mp4',
+        format: settings.format === 'mov' ? 'mov' : 'mp4',
+        transparent: settings.transparent,
+        transparentCodec: settings.transparentCodec || 'prores4444',
         seed: settings.seed ?? 1,
       });
     } else {
@@ -350,8 +349,26 @@ export default function App() {
       IMAGE_RESOLUTIONS[0];
 
     const jobs = [
-      { type: 'video', videoFormat: 'mp4', label: 'MP4 Opaque' },
-      { type: 'video', videoFormat: 'mov-alpha', label: 'MOV ProRes 4444 Alpha' },
+      {
+        type: 'video',
+        format: 'mp4',
+        transparent: false,
+        label: 'MP4 Opaque',
+      },
+      {
+        type: 'video',
+        format: 'mov',
+        transparent: true,
+        transparentCodec: 'prores4444',
+        label: 'MOV ProRes 4444 Alpha',
+      },
+      {
+        type: 'video',
+        format: 'mov',
+        transparent: true,
+        transparentCodec: 'mov-png',
+        label: 'MOV PNG RGBA Alpha',
+      },
       {
         type: 'image',
         format: 'png',
@@ -388,7 +405,9 @@ export default function App() {
           height: settings.height,
           fps: settings.fps,
           duration: settings.duration,
-          videoFormat: job.videoFormat,
+          format: job.format,
+          transparent: job.transparent,
+          transparentCodec: job.transparentCodec || settings.transparentCodec,
           seed: settings.seed ?? 1,
         });
       } else {
