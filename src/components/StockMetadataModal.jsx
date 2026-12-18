@@ -1,125 +1,70 @@
-import { useMemo, useState } from 'react';
-import { X, Copy, Check, FileText, Sparkles } from 'lucide-react';
+import { useMemo, useState, useEffect } from 'react';
+import {
+  X, Copy, Check, FileText, Sparkles, Key, AlertCircle, RefreshCw,
+} from 'lucide-react';
+import { buildMetadata } from '../utils/stockMetadata.js';
+import {
+  enhanceMetadataWithAI,
+  capturePreviewBase64,
+  loadAIConfig,
+  saveAIConfig,
+} from '../core/aiMetadata.js';
 
-const STOPWORDS = new Set([
-  'function', 'const', 'let', 'var', 'return', 'if', 'else', 'for', 'while',
-  'true', 'false', 'null', 'undefined', 'canvas', 'context', 'getcontext',
-  'requestanimationframe', 'document', 'window', 'math', 'style', 'class',
-  'div', 'span', 'body', 'html', 'head', 'script', 'width', 'height',
-  'fillstyle', 'fillrect', 'beginpath', 'arc', 'stroke', 'linewidth',
-  'createradialgradient', 'createLineargradient'.toLowerCase(), 'addcolorstop',
-  'globalalpha', 'save', 'restore', 'translate', 'rotate', 'scale', 'color',
-  'typeof', 'new', 'this', 'from', 'import', 'export', 'default', 'switch',
-  'case', 'break', 'continue', 'try', 'catch', 'finally', 'throw', 'in', 'of',
-  'instanceof', 'delete', 'void', 'yield', 'async', 'await', 'static', 'class',
-  'extends', 'super', 'implements', 'interface', 'package', 'private',
-  'protected', 'public', 'enum', 'export', 'const', 'let', 'var',
-]);
-
-function extractKeywordsFromCode(code) {
-  const found = new Set();
-  if (!code) return found;
-
-  // Ambil kata-kata bermakna dari string & komentar
-  const stringMatches = code.match(/['"`]([^'"`]{3,40})['"`]/g) || [];
-  stringMatches.forEach((s) => {
-    const cleaned = s.slice(1, -1).trim().toLowerCase();
-    if (/^[a-z][a-z0-9\s-]{2,}$/.test(cleaned) && !STOPWORDS.has(cleaned)) {
-      cleaned.split(/\s+/).forEach((w) => {
-        if (w.length >= 3 && !STOPWORDS.has(w)) found.add(w);
-      });
-    }
-  });
-
-  // Warna hex → tema
-  const hexes = code.match(/#[0-9a-fA-F]{6}/g) || [];
-  if (hexes.length >= 1) found.add('colorful');
-  if (hexes.length >= 3) found.add('gradient');
-
-  // Keyword populer dari konteks kode
-  const map = [
-    [/particle/i, 'particle'],
-    [/ribbon/i, 'ribbon'],
-    [/wave|sine|sin\(/i, 'wave'],
-    [/star|sparkle/i, 'sparkle'],
-    [/line/i, 'lines'],
-    [/circle|arc\(/i, 'circle'],
-    [/grid/i, 'grid'],
-    [/fluid|noise|perlin/i, 'fluid'],
-    [/neon|glow|shadow/i, 'neon'],
-    [/3d|perspective/i, '3d'],
-    [/spiral|helix/i, 'spiral'],
-    [/fractal|mandelbrot/i, 'fractal'],
-    [/rain|fall/i, 'falling'],
-    [/rotat/i, 'rotation'],
-    [/pulse/i, 'pulse'],
-    [/vignette/i, 'vignette'],
-    [/loop/i, 'loop'],
-  ];
-  map.forEach(([regex, kw]) => { if (regex.test(code)) found.add(kw); });
-
-  return found;
-}
-
-function buildMetadata({ code, settings, mode }) {
-  const found = extractKeywordsFromCode(code);
-  const isVertical = settings.height > settings.width;
-  const isSquare = settings.width === settings.height;
-  const is4k = settings.width >= 3840 || settings.height >= 3840;
-
-  const kwList = new Set([
-    'abstract', 'background', 'motion', 'animation', 'digital',
-    'modern', 'design', 'creative', 'graphic', 'backdrop',
-  ]);
-
-  found.forEach((k) => kwList.add(k));
-
-  if (isVertical) { kwList.add('vertical'); kwList.add('mobile'); kwList.add('story'); }
-  if (isSquare) { kwList.add('square'); }
-  if (is4k) { kwList.add('4k'); kwList.add('ultra hd'); }
-  if (settings.fps === 60) { kwList.add('60fps'); kwList.add('smooth'); }
-  if (settings.transparent) { kwList.add('transparent'); kwList.add('alpha'); kwList.add('overlay'); }
-  if (mode === 'image') { kwList.add('still'); }
-
-  // Format & resolusi
-  kwList.add(`${settings.width}x${settings.height}`);
-
-  const styleWords = [];
-  if (found.has('neon')) styleWords.push('Neon');
-  if (found.has('particle')) styleWords.push('Particle');
-  if (found.has('ribbon')) styleWords.push('Ribbon');
-  if (found.has('wave')) styleWords.push('Wave');
-  if (found.has('fluid')) styleWords.push('Fluid');
-  if (found.has('grid')) styleWords.push('Grid');
-  if (found.has('spiral')) styleWords.push('Spiral');
-  if (found.has('3d')) styleWords.push('3D');
-
-  const lead = styleWords.length ? styleWords.join(' ') : 'Abstract Motion';
-  const orientation = isVertical ? 'Vertical' : isSquare ? 'Square' : 'Horizontal';
-  const resTag = is4k ? '4K' : 'FHD';
-
-  const title = `${lead} ${orientation} Background Animation | Vynora Studio ${resTag}`.slice(0, 70);
-
-  const description =
-    `${lead} animated background loop. High-quality ${orientation.toLowerCase()} ` +
-    `${settings.width}x${settings.height}${settings.fps ? ` ${settings.fps}fps` : ''} ` +
-    `${mode === 'image' ? 'still image' : 'motion graphic'} suitable for corporate presentations, ` +
-    `social media, broadcast, intros, and creative projects. Rendered with Vynora Studio.`;
-
-  const keywords = Array.from(kwList).slice(0, 49).join(', ');
-
-  return { title, description, keywords };
-}
-
-export default function StockMetadataModal({ open, onClose, code, settings, mode }) {
+export default function StockMetadataModal({
+  open,
+  onClose,
+  code,
+  settings,
+  mode,
+  previewCanvasRef,
+}) {
   const [copied, setCopied] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiConfig, setAiConfig] = useState({ provider: 'gemini', apiKey: '', model: '' });
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState(null);
+  const [aiMeta, setAiMeta] = useState(null);
+  const [manualOverride, setManualOverride] = useState({});
 
-  const meta = useMemo(
+  // Load AI config saat modal dibuka
+  useEffect(() => {
+    if (open) {
+      setAiConfig(loadAIConfig());
+      setAiError(null);
+    }
+  }, [open]);
+
+  // Reset AI metadata saat kode/settings berubah
+  useEffect(() => {
+    setAiMeta(null);
+    setManualOverride({});
+    setAiError(null);
+  }, [code, settings.width, settings.height, settings.fps, mode]);
+
+  const baseMeta = useMemo(
     () => (open ? buildMetadata({ code, settings, mode }) : null),
     [open, code, settings, mode]
   );
 
-  if (!open) return null;
+  const finalMeta = useMemo(() => {
+    if (!baseMeta) return null;
+    const base = aiMeta ? {
+      title: aiMeta.title,
+      description: aiMeta.description,
+      keywords: aiMeta.keywords,
+    } : {
+      title: baseMeta.title,
+      description: baseMeta.description,
+      keywords: baseMeta.keywords,
+    };
+    return {
+      title: manualOverride.title ?? base.title,
+      description: manualOverride.description ?? base.description,
+      keywords: manualOverride.keywords ?? base.keywords,
+    };
+  }, [baseMeta, aiMeta, manualOverride]);
+
+  if (!open || !finalMeta) return null;
 
   async function copy(text, key) {
     try {
@@ -131,60 +76,304 @@ export default function StockMetadataModal({ open, onClose, code, settings, mode
     }
   }
 
+  async function handleAIEnhance() {
+    if (!aiConfig.apiKey?.trim()) {
+      setAiError('Masukkan API key dulu.');
+      return;
+    }
+
+    setAiLoading(true);
+    setAiError(null);
+
+    try {
+      let imageBase64 = null;
+      if (previewCanvasRef?.current) {
+        imageBase64 = capturePreviewBase64(previewCanvasRef.current, 768);
+      }
+
+      const result = await enhanceMetadataWithAI({
+        code,
+        settings,
+        mode,
+        baseMetadata: baseMeta,
+        imageBase64,
+        config: aiConfig,
+      });
+
+      setAiMeta(result);
+      setManualOverride({}); // reset manual override
+      saveAIConfig(aiConfig);
+    } catch (e) {
+      console.error('[vynora] AI enhance error:', e);
+      setAiError(e.message || String(e));
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function handleFieldChange(key, value) {
+    setManualOverride((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleResetAI() {
+    setAiMeta(null);
+    setManualOverride({});
+    setAiError(null);
+  }
+
+  const usingAI = !!aiMeta;
+  const hasManualEdit = Object.keys(manualOverride).length > 0;
+
   return (
     <div className="overlay" onClick={onClose} role="dialog" aria-modal="true">
       <div
         className="overlay-card"
-        style={{ maxWidth: 560, textAlign: 'left' }}
+        style={{ maxWidth: 620, textAlign: 'left', maxHeight: '90vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
             <FileText size={18} />
             Adobe Stock Metadata
+            {usingAI && (
+              <span
+                style={{
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 4,
+                  background: 'var(--accent-subtle)',
+                  color: 'var(--accent-hover)',
+                  border: '1px solid var(--accent-border)',
+                }}
+              >
+                AI enhanced
+              </span>
+            )}
           </div>
           <button className="btn btn-sm btn-icon" onClick={onClose} aria-label="Tutup">
             <X size={14} />
           </button>
         </div>
 
-        <p className="overlay-subtitle" style={{ marginBottom: 14, textAlign: 'left' }}>
-          Auto-generated berdasarkan analisis kode & settings. Copy ke halaman upload Adobe Stock.
+        <p className="overlay-subtitle" style={{ marginBottom: 12, textAlign: 'left' }}>
+          {usingAI
+            ? `Generated by AI (${aiMeta._aiProvider}/${aiMeta._aiModel}) — berdasarkan analisis visual + kode.`
+            : 'Heuristic-based metadata (gratis, offline). Aktifkan AI Enhance untuk hasil lebih akurat.'}
+          {hasManualEdit && ' · Ada edit manual.'}
         </p>
 
-        {[
-          { key: 'title', label: 'Title (max 70 chars)', value: meta.title },
-          { key: 'description', label: 'Description', value: meta.description },
-          { key: 'keywords', label: 'Keywords (comma-separated, max 49)', value: meta.keywords },
-        ].map(({ key, label, value }) => (
-          <div key={key} style={{ marginBottom: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <span className="settings-label" style={{ margin: 0 }}>{label}</span>
+        {/* AI Enhanced Button Row */}
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+          <button
+            className="btn btn-primary"
+            onClick={handleAIEnhance}
+            disabled={aiLoading}
+            style={{ flex: 1, height: 36 }}
+          >
+            {aiLoading ? (
+              <>
+                <RefreshCw size={13} className="spinner" />
+                AI sedang menganalisis…
+              </>
+            ) : (
+              <>
+                <Sparkles size={13} />
+                {usingAI ? 'Regenerate dengan AI' : 'AI Enhance Metadata'}
+              </>
+            )}
+          </button>
+          <button
+            className="btn"
+            onClick={() => setAiOpen((o) => !o)}
+            title="Atur API key & provider"
+          >
+            <Key size={13} />
+            <span className="btn-label">AI Settings</span>
+          </button>
+          {usingAI && (
+            <button
+              className="btn"
+              onClick={handleResetAI}
+              title="Kembali ke heuristic"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+
+        {/* AI Config Panel */}
+        {aiOpen && (
+          <div
+            style={{
+              padding: 12,
+              background: 'var(--bg-elevated)',
+              borderRadius: 10,
+              marginBottom: 14,
+              border: '1px solid var(--border)',
+            }}
+          >
+            <div className="settings-label" style={{ marginBottom: 8 }}>
+              <Key size={12} />
+              AI Provider Settings
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
               <button
-                className="btn btn-sm"
-                onClick={() => copy(value, key)}
+                className={`pill ${aiConfig.provider === 'gemini' ? 'active' : ''}`}
+                onClick={() => setAiConfig((c) => ({ ...c, provider: 'gemini', model: '' }))}
               >
-                {copied === key ? <Check size={12} /> : <Copy size={12} />}
-                <span className="btn-label">{copied === key ? 'Copied' : 'Copy'}</span>
+                Gemini (Gratis)
+              </button>
+              <button
+                className={`pill ${aiConfig.provider === 'openai' ? 'active' : ''}`}
+                onClick={() => setAiConfig((c) => ({ ...c, provider: 'openai', model: '' }))}
+              >
+                OpenAI
               </button>
             </div>
-            <textarea
-              className="field"
-              readOnly
-              value={value}
-              rows={key === 'description' ? 3 : 2}
-              style={{
-                width: '100%',
-                height: 'auto',
-                fontFamily: 'var(--font-sans)',
-                padding: 8,
-                resize: 'vertical',
-              }}
-            />
-          </div>
-        ))}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+            <div style={{ marginBottom: 8 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                API Key
+              </label>
+              <input
+                type="password"
+                className="field"
+                placeholder={aiConfig.provider === 'gemini' ? 'AIza...' : 'sk-...'}
+                value={aiConfig.apiKey}
+                onChange={(e) => setAiConfig((c) => ({ ...c, apiKey: e.target.value }))}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: 8 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                Model (opsional)
+              </label>
+              <input
+                type="text"
+                className="field"
+                placeholder={
+                  aiConfig.provider === 'gemini'
+                    ? 'gemini-2.0-flash (default)'
+                    : 'gpt-4o-mini (default)'
+                }
+                value={aiConfig.model}
+                onChange={(e) => setAiConfig((c) => ({ ...c, model: e.target.value }))}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              {aiConfig.provider === 'gemini' ? (
+                <>
+                  Dapatkan API key gratis di{' '}
+                  <a
+                    href="https://aistudio.google.com/app/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--accent-hover)' }}
+                  >
+                    aistudio.google.com
+                  </a>
+                  . Free tier: 15 request/menit.
+                </>
+              ) : (
+                <>
+                  Dapatkan di{' '}
+                  <a
+                    href="https://platform.openai.com/api-keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--accent-hover)' }}
+                  >
+                    platform.openai.com
+                  </a>
+                  . Biaya ~$0.002 per metadata (gpt-4o-mini).
+                </>
+              )}
+              <br />
+              API key disimpan lokal di browser Anda, tidak dikirim ke server manapun selain provider AI pilihan Anda.
+            </div>
+
+            <button
+              className="btn btn-sm"
+              style={{ marginTop: 8 }}
+              onClick={() => {
+                saveAIConfig(aiConfig);
+                setAiError(null);
+              }}
+            >
+              <Check size={12} /> Simpan config
+            </button>
+          </div>
+        )}
+
+        {/* AI Error */}
+        {aiError && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: 10,
+              background: 'var(--danger-subtle)',
+              borderRadius: 8,
+              border: '1px solid rgba(239, 68, 68, 0.2)',
+              fontSize: 12,
+              color: 'var(--danger)',
+              display: 'flex',
+              gap: 8,
+              alignItems: 'flex-start',
+            }}
+          >
+            <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{aiError}</span>
+          </div>
+        )}
+
+        {/* Metadata Fields */}
+        {[
+          { key: 'title', label: 'Title (max 70 chars)', rows: 2 },
+          { key: 'description', label: 'Description', rows: 3 },
+          { key: 'keywords', label: 'Keywords (comma-separated, max 49)', rows: 4 },
+        ].map(({ key, label, rows }) => {
+          const value = finalMeta[key];
+          const lengthInfo = key === 'title' ? ` (${value.length}/70)` :
+                            key === 'keywords' ? ` (${value.split(',').length}/49)` : '';
+          return (
+            <div key={key} style={{ marginBottom: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span className="settings-label" style={{ margin: 0 }}>
+                  {label}{lengthInfo}
+                </span>
+                <button className="btn btn-sm" onClick={() => copy(value, key)}>
+                  {copied === key ? <Check size={12} /> : <Copy size={12} />}
+                  <span className="btn-label">{copied === key ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <textarea
+                className="field"
+                value={value}
+                onChange={(e) => handleFieldChange(key, e.target.value)}
+                rows={rows}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  fontFamily: 'var(--font-sans)',
+                  padding: 8,
+                  resize: 'vertical',
+                  lineHeight: 1.5,
+                }}
+              />
+            </div>
+          );
+        })}
+
+        {/* Footer */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            {usingAI ? `~$0.002 per generate` : 'Heuristic offline'}
+          </div>
           <button className="btn" onClick={onClose}>Tutup</button>
         </div>
       </div>
