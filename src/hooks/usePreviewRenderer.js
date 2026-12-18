@@ -45,65 +45,78 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
     }
   }, [pw, ph]);
 
-  const recreateRunner = useCallback(async (targetSec) => {
-    if (reinitBusyRef.current) {
-      pendingSeekRef.current = targetSec;
-      return;
-    }
-    reinitBusyRef.current = true;
-    runnerReadyRef.current = false;
-    setIsReady(false);
-    setError(null);
-
-    if (runnerRef.current) {
-      try { runnerRef.current.destroy(); } catch {}
-      runnerRef.current = null;
-    }
-
-    const { code: c, width: w, height: h, seed: s, transparent: tr } = latestRef.current;
-    if (!c?.trim()) {
-      reinitBusyRef.current = false;
-      return;
-    }
-
-    const { w: pw2, h: ph2 } = getPreviewSize(w, h);
-    const runner = new IframeRunner(c, pw2, ph2, {
-      transparent: tr,
-      seed: s,
-    });
-    runnerRef.current = runner;
-
-    try {
-      await runner.ready();
-      if (runnerRef.current !== runner) return;
-
-      runnerReadyRef.current = true;
-      setIsReady(true);
-
-      const targetMs = Math.max(0, (targetSec ?? 0) * 1000);
-      if (targetMs > 0) {
-        const steps = Math.round(targetMs / (1000 / 60));
-        for (let i = 1; i <= steps; i++) {
-          runner.tickAtTime((i / 60) * 1000);
-          if (i % 30 === 0) await new Promise((r) => setTimeout(r, 0));
-        }
-        runner.tickAtTime(targetMs);
+  // FIXED: race condition pada handling pending + busy flag.
+  // Sebelumnya finally { reinitBusyRef.current = false } menimpa busy=true
+  // yang di-set oleh recursive call → bisa terjadi dua reinit paralel.
+  const recreateRunner = useCallback(
+    async (targetSec) => {
+      if (reinitBusyRef.current) {
+        pendingSeekRef.current = targetSec;
+        return;
       }
-      drawCurrent();
+      reinitBusyRef.current = true;
+      runnerReadyRef.current = false;
+      setIsReady(false);
+      setError(null);
 
+      if (runnerRef.current) {
+        try { runnerRef.current.destroy(); } catch {}
+        runnerRef.current = null;
+      }
+
+      const { code: c, width: w, height: h, seed: s, transparent: tr } =
+        latestRef.current;
+
+      if (!c?.trim()) {
+        reinitBusyRef.current = false;
+        return;
+      }
+
+      const { w: pw2, h: ph2 } = getPreviewSize(w, h);
+      const runner = new IframeRunner(c, pw2, ph2, {
+        transparent: tr,
+        seed: s,
+      });
+      runnerRef.current = runner;
+
+      let readyOk = false;
+      try {
+        await runner.ready();
+        readyOk = true;
+      } catch (e) {
+        if (runnerRef.current === runner) {
+          setError(e?.message || String(e));
+        }
+      }
+
+      if (readyOk && runnerRef.current === runner) {
+        runnerReadyRef.current = true;
+        setIsReady(true);
+
+        const targetMs = Math.max(0, (targetSec ?? 0) * 1000);
+        if (targetMs > 0) {
+          const steps = Math.round(targetMs / (1000 / 60));
+          for (let i = 1; i <= steps; i++) {
+            runner.tickAtTime((i / 60) * 1000);
+            if (i % 30 === 0) await new Promise((r) => setTimeout(r, 0));
+          }
+          runner.tickAtTime(targetMs);
+        }
+        drawCurrent();
+      }
+
+      reinitBusyRef.current = false;
+
+      // Proses pending setelah busy dilepas, supaya recursive call
+      // bisa langsung men-set busy=true dengan benar.
       if (pendingSeekRef.current !== null) {
         const next = pendingSeekRef.current;
         pendingSeekRef.current = null;
-        reinitBusyRef.current = false;
         recreateRunner(next);
-        return;
       }
-    } catch (e) {
-      setError(e?.message || String(e));
-    } finally {
-      reinitBusyRef.current = false;
-    }
-  }, [drawCurrent]);
+    },
+    [drawCurrent]
+  );
 
   // Main effect — recreate runner saat code/size/seed/transparent/reload berubah
   useEffect(() => {
