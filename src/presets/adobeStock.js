@@ -1,10 +1,11 @@
-// Vynora Studio — Adobe Stock presets & validation (simple UI: Transparent Yes/No + Format .mp4/.mov)
+// Vynora Studio — Adobe Stock presets & validation
+// Aturan: Transparent hanya tersedia dalam MOV ProRes 4444.
 
 export const ASPECTS = {
   '16:9': { label: '16:9', ratio: 16 / 9 },
   '9:16': { label: '9:16', ratio: 9 / 16 },
-  '1:1': { label: '1:1', ratio: 1 },
-  '4:5': { label: '4:5', ratio: 4 / 5 },
+  '1:1':  { label: '1:1',  ratio: 1 },
+  '4:5':  { label: '4:5',  ratio: 4 / 5 },
   '21:9': { label: '21:9', ratio: 21 / 9 },
 };
 
@@ -78,18 +79,27 @@ export function validateAdobeStock(settings) {
     if (fps === 48) {
       warnings.push('48 FPS ditolak Adobe Stock — gunakan 24/25/30/50/60 FPS.');
     }
-
-    if (transparent && format === 'mov') {
-      if (duration * fps > 600) {
-        warnings.push('MOV True Alpha (ProRes 4444) via FFmpeg.wasm berat untuk >600 frame. Pertimbangkan 5–10 detik.');
-      }
-      if (width >= 3840) {
-        warnings.push('MOV True Alpha 4K di browser butuh RAM besar dan bisa lambat.');
-      }
+    if (width % 2 !== 0 || height % 2 !== 0) {
+      warnings.push('ProRes 4444 memerlukan dimensi genap (width & height harus even).');
     }
 
-    if (transparent && format === 'mp4') {
-      warnings.push('MP4 tidak mendukung alpha. Vynora akan memakai Green Screen (#00FF00) agar tetap valid Adobe Stock dan bisa di-chroma key.');
+    // Transparent → selalu MOV ProRes 4444
+    if (transparent) {
+      if (format !== 'mov') {
+        warnings.push('Transparent hanya tersedia dalam .mov (ProRes 4444). Format akan otomatis dikonversi.');
+      }
+      if (duration * fps > 600) {
+        warnings.push(
+          `MOV ProRes 4444 via FFmpeg.wasm berat untuk >600 frame (${duration * fps} frame). ` +
+          'Pertimbangkan durasi lebih pendek atau 30 FPS.'
+        );
+      }
+      if (width >= 3840 || height >= 2160) {
+        warnings.push(
+          'MOV ProRes 4444 di 4K butuh RAM besar dan proses lama di browser. ' +
+          'Gunakan FHD (1920×1080) bila memungkinkan.'
+        );
+      }
     }
 
     return warnings;
