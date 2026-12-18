@@ -49,8 +49,9 @@ const DEFAULT_IMAGE_RES_BY_ASPECT = {
 const DEFAULT_SETTINGS = {
   duration: 10,
   fps: 60,
-  format: 'mp4', // MP4 atau MOV — tidak ada webm lagi
+  format: 'mp4',
   transparent: false,
+  transparentMethod: 'prores4444',
   imageFormat: 'png',
   imageQuality: 0.95,
   captureTime: 0,
@@ -63,16 +64,15 @@ const DEFAULT_SETTINGS = {
   seed: 123456789,
 };
 
-// Migrasi draft lama: paksa webm/format tidak valid → mp4
 function normalizeDraftSettings(draftSettings) {
   const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
 
-  if (
-    !s.format ||
-    s.format === 'webm' ||
-    (s.format !== 'mp4' && s.format !== 'mov')
-  ) {
+  if (!s.format || s.format === 'webm') {
     s.format = 'mp4';
+  }
+
+  if (!s.transparentMethod) {
+    s.transparentMethod = 'prores4444';
   }
 
   return s;
@@ -83,7 +83,7 @@ const SAMPLE = `<!DOCTYPE html>
 <head>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { overflow: hidden; background: #0b1020; }
+  body { overflow: hidden; background: transparent; }
   canvas { display: block; width: 100vw; height: 100vh; }
 </style>
 </head>
@@ -97,8 +97,7 @@ const ctx = c.getContext('2d');
 
 function draw(t) {
   const s = t / 1000;
-  ctx.fillStyle = '#0b1020';
-  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.clearRect(0, 0, c.width, c.height);
 
   const cx = c.width / 2, cy = c.height / 2;
   const r = Math.min(c.width, c.height) * 0.28;
@@ -107,7 +106,9 @@ function draw(t) {
   g.addColorStop(0, 'hsl(' + (s * 40 % 360) + ', 80%, 60%)');
   g.addColorStop(1, 'transparent');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 2.4, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.beginPath();
   ctx.arc(
@@ -149,7 +150,6 @@ export default function App() {
 
   const aspectRatio = useMemo(() => ASPECTS[aspect]?.ratio || 16 / 9, [aspect]);
 
-  // Auto-save draft
   useEffect(() => {
     const id = setTimeout(() => {
       save({ code, aspect, exportMode, settings });
@@ -301,6 +301,7 @@ export default function App() {
         duration: settings.duration,
         format: settings.format === 'mov' ? 'mov' : 'mp4',
         transparent: settings.transparent,
+        transparentMethod: settings.transparentMethod || 'prores4444',
         seed: settings.seed ?? 1,
       });
     } else {
@@ -346,8 +347,14 @@ export default function App() {
       IMAGE_RESOLUTIONS[0];
 
     const jobs = [
-      { type: 'video', format: 'mp4', label: 'MP4' },
-      { type: 'video', format: 'mov', label: 'MOV' },
+      { type: 'video', format: 'mp4', transparent: false, label: 'MP4 Opaque' },
+      {
+        type: 'video',
+        format: 'mov',
+        transparent: true,
+        transparentMethod: 'prores4444',
+        label: 'MOV ProRes 4444 Alpha',
+      },
       {
         type: 'image',
         format: 'png',
@@ -385,7 +392,8 @@ export default function App() {
           fps: settings.fps,
           duration: settings.duration,
           format: job.format,
-          transparent: settings.transparent,
+          transparent: job.transparent,
+          transparentMethod: job.transparentMethod || settings.transparentMethod,
           seed: settings.seed ?? 1,
         });
       } else {
