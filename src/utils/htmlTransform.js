@@ -1,6 +1,7 @@
 // src/utils/htmlTransform.js
-// Transformasi HTML animasi agar selalu render dengan background transparan.
-// Hanya diterapkan saat user mengaktifkan "Transparent Background: Yes".
+// Transformasi HTML animasi agar render dengan background transparan.
+// Patch fillRect hanya mengubah background full-canvas di awal frame,
+// bukan overlay/flash di tengah animasi.
 
 const STYLE_ID = '__vynora_transparent_style__';
 const SCRIPT_ID = '__vynora_transparent_script__';
@@ -45,9 +46,39 @@ const SCRIPT_TAG = `<script id="${SCRIPT_ID}">
       return false;
     }
 
-    // 3. Konversi full-canvas solid fillRect -> clearRect
+    // 3. Frame tracking: hanya background di awal frame yang di-clear
     var origFillRect = CanvasRenderingContext2D.prototype.fillRect;
     var origClearRect = CanvasRenderingContext2D.prototype.clearRect;
+    var origFill = CanvasRenderingContext2D.prototype.fill;
+    var origStroke = CanvasRenderingContext2D.prototype.stroke;
+    var origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+
+    function markDirty(ctx) {
+      try { ctx.__vynoraDirty = true; } catch (e) {}
+    }
+
+    CanvasRenderingContext2D.prototype.clearRect = function (x, y, w, h) {
+      var c = this.canvas;
+      if (c && x <= 1 && y <= 1 && (x + w) >= (c.width - 1) && (y + h) >= (c.height - 1)) {
+        try { this.__vynoraDirty = false; } catch (e) {}
+      }
+      return origClearRect.apply(this, arguments);
+    };
+
+    CanvasRenderingContext2D.prototype.fill = function () {
+      markDirty(this);
+      return origFill.apply(this, arguments);
+    };
+
+    CanvasRenderingContext2D.prototype.stroke = function () {
+      markDirty(this);
+      return origStroke.apply(this, arguments);
+    };
+
+    CanvasRenderingContext2D.prototype.drawImage = function () {
+      markDirty(this);
+      return origDrawImage.apply(this, arguments);
+    };
 
     CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
       var c = this.canvas;
@@ -58,9 +89,12 @@ const SCRIPT_TAG = `<script id="${SCRIPT_ID}">
         (x + w) >= (c.width - 1) &&
         (y + h) >= (c.height - 1);
 
-      if (isFullCanvas && isOpaqueColor(this.fillStyle)) {
+      if (isFullCanvas && isOpaqueColor(this.fillStyle) && !this.__vynoraDirty) {
+        // Background solid di awal frame -> jadikan clear transparan
         return origClearRect.call(this, 0, 0, c.width, c.height);
       }
+
+      markDirty(this);
       return origFillRect.apply(this, arguments);
     };
   } catch (e) {
@@ -75,7 +109,6 @@ const INJECTED = STYLE_TAG + '\n' + SCRIPT_TAG;
 
 export function transformHtmlForTransparency(html) {
   if (!html || typeof html !== 'string' || !html.trim()) return html;
-
   if (html.indexOf(STYLE_ID) !== -1) return html;
 
   if (/<head[^>]*>/i.test(html)) {
