@@ -1,14 +1,3 @@
-// Aturan resmi Adobe Stock Video (dari halaman upload contributor):
-// - Resolusi minimum: 1280×720 (disarankan Full HD 1080p atau 4K UHD)
-// - Format file: MOV, MP4, MPG, atau AVI
-// - Codec disarankan: H264, ProRes, PNG
-// - Durasi: minimal 5 detik, maksimal 60 detik
-// - Ukuran file maksimum: 3.900 MB (3.9 GB)
-//
-// Aturan Adobe Stock Image:
-// - JPEG: JPEG only, min 4 MP, max 100 MP, max 45 MB
-// - Transparent PNG: PNG only, tanpa background, min 4 MP, max 100 MP, max 45 MB
-
 export const ASPECTS = {
   '16:9': { label: '16:9', ratio: 16 / 9 },
   '9:16': { label: '9:16', ratio: 9 / 16 },
@@ -44,15 +33,57 @@ export const ALL_RESOLUTIONS = [...RESOLUTIONS, ...IMAGE_RESOLUTIONS];
 
 export const FPS_OPTIONS = [24, 25, 30, 50, 60];
 
+export const TRANSPARENT_METHODS = [
+  {
+    key: 'prores4444',
+    label: 'MOV ProRes 4444',
+    desc: 'Alpha asli · Kualitas studio · Direkomendasikan Adobe Stock',
+    format: 'mov',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'mov-png',
+    label: 'MOV PNG Codec',
+    desc: 'Alpha asli · Lossless · Adobe Stock (codec PNG)',
+    format: 'mov',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'png-zip',
+    label: 'PNG Sequence (ZIP)',
+    desc: 'Alpha asli · Frame-by-frame PNG',
+    format: 'zip',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'greenscreen',
+    label: 'MP4 Green Screen',
+    desc: 'Chroma Key #00FF00 · Cepat native · Adobe Stock',
+    format: 'mp4',
+    native: true,
+    adobeStock: true,
+  },
+  {
+    key: 'webm-alpha',
+    label: 'WebM VP9 Alpha',
+    desc: 'Alpha asli · Cepat native · Bukan untuk Adobe Stock',
+    format: 'webm',
+    native: true,
+    adobeStock: false,
+  },
+];
+
 export const ADOBE_RULES = {
   video: {
     minDuration: 5,
     maxDuration: 60,
     minWidth: 1280,
     minHeight: 720,
-    maxFileSizeBytes: 3900 * 1024 ** 2, // 3.900 MB
+    maxFileSizeBytes: 3900 * 1024 ** 2,
     acceptedFormats: ['mp4', 'mov', 'mpg', 'avi'],
-    preferredCodecs: ['h264', 'prores', 'png'],
   },
   image: {
     minPixels: 4_000_000,
@@ -70,6 +101,7 @@ export function validateAdobeStock(settings) {
     fps,
     format = 'mp4',
     transparent,
+    transparentMethod = 'prores4444',
     imageFormat,
   } = settings;
 
@@ -86,43 +118,45 @@ export function validateAdobeStock(settings) {
         `Durasi maksimal ${ADOBE_RULES.video.maxDuration} detik untuk Adobe Stock.`
       );
     }
-
-    if (
-      width < ADOBE_RULES.video.minWidth ||
-      height < ADOBE_RULES.video.minHeight
-    ) {
+    if (width < ADOBE_RULES.video.minWidth || height < ADOBE_RULES.video.minHeight) {
       warnings.push(
         `Resolusi minimum Adobe Stock adalah ${ADOBE_RULES.video.minWidth}×${ADOBE_RULES.video.minHeight}.`
       );
     }
-
     if (fps === 48) {
-      warnings.push(
-        '48 FPS ditolak Adobe Stock — gunakan 24, 25, 30, 50, atau 60 FPS.'
-      );
+      warnings.push('48 FPS ditolak Adobe Stock — gunakan 24, 25, 30, 50, atau 60 FPS.');
     }
 
-    const fmt = String(format).toLowerCase();
-    if (fmt === 'webm') {
-      warnings.push(
-        'Format .webm TIDAK diterima Adobe Stock. Gunakan .mp4 atau .mov.'
-      );
-    } else if (!ADOBE_RULES.video.acceptedFormats.includes(fmt)) {
-      warnings.push(
-        `Format .${fmt} tidak ada dalam daftar resmi Adobe Stock (MOV, MP4, MPG, AVI).`
-      );
-    }
-
-    if (transparent && (fmt === 'mp4' || fmt === 'mov')) {
-      warnings.push(
-        'H.264 tidak punya alpha channel. Vynora otomatis pakai Green Screen (#00FF00) agar file tetap MP4/MOV valid Adobe Stock dan bisa di-chroma key.'
-      );
+    if (transparent) {
+      if (transparentMethod === 'webm-alpha') {
+        warnings.push(
+          'WebM VP9 Alpha TIDAK diterima Adobe Stock. Gunakan MOV ProRes 4444, MOV PNG Codec, atau MP4 Green Screen.'
+        );
+      }
+      if (
+        (transparentMethod === 'prores4444' || transparentMethod === 'mov-png') &&
+        duration * fps > 600
+      ) {
+        warnings.push(
+          'Ekspor transparan via FFmpeg.wasm berat untuk >600 frame di browser. Pertimbangkan durasi lebih pendek atau resolusi 1080p.'
+        );
+      }
+      if (transparentMethod === 'prores4444' && width >= 3840) {
+        warnings.push(
+          'ProRes 4444 4K di browser butuh RAM besar. Jika crash/lambat, gunakan MOV PNG Codec atau PNG Sequence.'
+        );
+      }
+    } else {
+      const fmt = String(format).toLowerCase();
+      if (fmt !== 'mp4' && fmt !== 'mov') {
+        warnings.push('Format video opaque gunakan .mp4 (H.264) agar valid Adobe Stock.');
+      }
     }
 
     return warnings;
   }
 
-  // === Mode Image ===
+  // Mode Image
   const pixels = width * height;
   const mp = pixels / 1e6;
 
@@ -136,13 +170,9 @@ export function validateAdobeStock(settings) {
       `Resolusi gambar ${mp.toFixed(2)} MP melebihi maksimum Adobe Stock (100 MP).`
     );
   }
-
   if (imageFormat === 'png' && !transparent) {
-    warnings.push(
-      'Adobe Stock menerima PNG untuk Transparent PNG (tanpa background). Gunakan PNG transparan atau JPEG.'
-    );
+    warnings.push('PNG untuk Adobe Stock harus transparan (Transparent PNG).');
   }
-
   if (imageFormat === 'jpeg' && transparent) {
     warnings.push('JPEG tidak mendukung transparansi — matikan transparan.');
   }
