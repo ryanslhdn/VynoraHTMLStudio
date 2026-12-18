@@ -1,8 +1,8 @@
-// Menjalankan kode HTML user di dalam iframe sandbox dengan:
-// - rAF override (deterministik per-frame)
+// Menjalankan HTML user di iframe sandbox dengan:
+// - rAF deterministik
 // - PRNG Mulberry32 untuk Math.random()
 // - Viewport & DPR dikunci ke resolusi output
-// - Hook transparansi native
+// - Hook transparansi native (skip opaque full-canvas fill + clear per tick)
 
 function buildHook(width, height, transparent, seed) {
   const W = Math.max(1, Math.round(width));
@@ -122,7 +122,6 @@ function injectHook(html, width, height, transparent, seed) {
 
   let out = html;
 
-  // FIX: regex spesifik agar tidak match <header>
   if (/<head(?:\s[^>]*)?>/i.test(out)) {
     out = out.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}${viewportMeta}${hook}`);
   } else if (/<html[^>]*>/i.test(out)) {
@@ -142,7 +141,7 @@ export class IframeRunner {
     this.seed = (Number(options.seed) >>> 0) || 1;
     this.destroyed = false;
     this.lastTickMs = 0;
-    this.readyState = false; // FIX: flag eksplisit ready
+    this.readyState = false;
 
     this.iframe = document.createElement('iframe');
     this.iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
@@ -169,13 +168,11 @@ export class IframeRunner {
         try {
           const win = this.iframe.contentWindow;
 
-          // FIX: verifikasi hook benar-benar terpasang
           const done = () => {
             if (typeof win.__vynoraTick !== 'function') {
               this.readyState = false;
               reject(new Error(
-                'Vynora hook tidak terpasang. Kemungkinan kode HTML kamu: ' +
-                'memakai document.write(), meng-override window, atau error saat parsing.'
+                'Vynora hook tidak terpasang. Pastikan kode HTML tidak memakai document.write() atau menimpa window.'
               ));
               return;
             }
@@ -211,10 +208,8 @@ export class IframeRunner {
     return doc.querySelector('canvas');
   }
 
-  // FIX: return boolean, tidak throw saat belum ready
   tickAtTime(timeMs) {
-    if (this.destroyed) return false;
-    if (!this.readyState) return false;
+    if (this.destroyed || !this.readyState) return false;
     const win = this.iframe.contentWindow;
     if (!win?.__vynoraTick) return false;
     if (Math.abs(timeMs - this.lastTickMs) < 0.001) return true;
@@ -229,8 +224,7 @@ export class IframeRunner {
   }
 
   advanceTo(targetMs, fps = 60) {
-    if (this.destroyed) return false;
-    if (!this.readyState) return false;
+    if (this.destroyed || !this.readyState) return false;
     const win = this.iframe.contentWindow;
     if (!win?.__vynoraTick) return false;
 
@@ -256,7 +250,7 @@ export class IframeRunner {
       throw new Error(
         this.destroyed
           ? 'Runner sudah di-destroy'
-          : 'Iframe belum siap — hook belum terpasang atau iframe belum selesai load.'
+          : 'Iframe belum siap.'
       );
     }
     const c = this.getUserCanvas();
