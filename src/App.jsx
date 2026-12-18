@@ -49,9 +49,7 @@ const DEFAULT_IMAGE_RES_BY_ASPECT = {
 const DEFAULT_SETTINGS = {
   duration: 10,
   fps: 60,
-  format: 'mp4',
-  transparent: false,
-  transparentMethod: 'prores4444',
+  videoFormat: 'mp4', // 'mp4' | 'mov-alpha' | 'mp4-greenscreen'
   imageFormat: 'png',
   imageQuality: 0.95,
   captureTime: 0,
@@ -67,12 +65,19 @@ const DEFAULT_SETTINGS = {
 function normalizeDraftSettings(draftSettings) {
   const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
 
-  if (!s.format || s.format === 'webm') {
-    s.format = 'mp4';
+  // Migrasi draft lama ke videoFormat baru
+  if (!['mp4', 'mov-alpha', 'mp4-greenscreen'].includes(s.videoFormat)) {
+    if (s.transparentMethod === 'prores4444') {
+      s.videoFormat = 'mov-alpha';
+    } else if (s.transparentMethod === 'greenscreen' || s.transparent) {
+      s.videoFormat = 'mp4-greenscreen';
+    } else {
+      s.videoFormat = 'mp4';
+    }
   }
 
-  if (!s.transparentMethod) {
-    s.transparentMethod = 'prores4444';
+  if (!['png', 'jpeg'].includes(s.imageFormat)) {
+    s.imageFormat = 'png';
   }
 
   return s;
@@ -299,9 +304,7 @@ export default function App() {
         height: settings.height,
         fps: settings.fps,
         duration: settings.duration,
-        format: settings.format === 'mov' ? 'mov' : 'mp4',
-        transparent: settings.transparent,
-        transparentMethod: settings.transparentMethod || 'prores4444',
+        videoFormat: settings.videoFormat || 'mp4',
         seed: settings.seed ?? 1,
       });
     } else {
@@ -347,14 +350,8 @@ export default function App() {
       IMAGE_RESOLUTIONS[0];
 
     const jobs = [
-      { type: 'video', format: 'mp4', transparent: false, label: 'MP4 Opaque' },
-      {
-        type: 'video',
-        format: 'mov',
-        transparent: true,
-        transparentMethod: 'prores4444',
-        label: 'MOV ProRes 4444 Alpha',
-      },
+      { type: 'video', videoFormat: 'mp4', label: 'MP4 Opaque' },
+      { type: 'video', videoFormat: 'mov-alpha', label: 'MOV ProRes 4444 Alpha' },
       {
         type: 'image',
         format: 'png',
@@ -391,9 +388,7 @@ export default function App() {
           height: settings.height,
           fps: settings.fps,
           duration: settings.duration,
-          format: job.format,
-          transparent: job.transparent,
-          transparentMethod: job.transparentMethod || settings.transparentMethod,
+          videoFormat: job.videoFormat,
           seed: settings.seed ?? 1,
         });
       } else {
