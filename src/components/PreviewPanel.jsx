@@ -40,10 +40,10 @@ export default function PreviewPanel({
       const t = startT + elapsed;
       if (t >= duration) {
         setPlaying(false);
-        onScrub(duration);
+        onScrub(duration, { forwardOnly: true });
         return;
       }
-      onScrub(t);
+      onScrub(t, { forwardOnly: true });
       raf = requestAnimationFrame(loop);
     };
 
