@@ -1,28 +1,15 @@
-import {
-  Output,
-  Mp4OutputFormat,
-  BufferTarget,
-  CanvasSource,
-} from 'mediabunny';
+import { Output, Mp4OutputFormat, BufferTarget, CanvasSource } from 'mediabunny';
 import { suggestBitrate } from './codecSupport.js';
 
 const GREEN_SCREEN_COLOR = '#00FF00';
 const BLACK_COLOR = '#000000';
 
-export async function createEncoder({
-  width,
-  height,
-  fps,
-  greenScreen = false,
-}) {
+export async function createEncoder({ width, height, fps, greenScreen = false }) {
   const workCanvas = document.createElement('canvas');
   workCanvas.width = width;
   workCanvas.height = height;
   const ctx = workCanvas.getContext('2d', { alpha: false });
-
-  if (!ctx) {
-    throw new Error('Gagal membuat 2D context untuk encoder.');
-  }
+  if (!ctx) throw new Error('Gagal membuat 2D context untuk encoder.');
 
   const source = new CanvasSource(workCanvas, {
     codec: 'avc',
@@ -56,29 +43,19 @@ export async function createEncoder({
 
     async cancel() {
       try {
-        if (!finalized && typeof output.cancel === 'function') {
-          await output.cancel();
-        }
+        if (!finalized && typeof output.cancel === 'function') await output.cancel();
       } catch {}
       finalized = true;
     },
   };
 }
 
-export async function createFallbackRecorder({
-  width,
-  height,
-  fps,
-  greenScreen = false,
-}) {
+export async function createFallbackRecorder({ width, height, fps, greenScreen = false }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
-
-  if (!ctx) {
-    throw new Error('Gagal membuat 2D context untuk recorder.');
-  }
+  if (!ctx) throw new Error('Gagal membuat 2D context untuk recorder.');
 
   const stream = canvas.captureStream(fps);
   const mimeCandidates = [
@@ -87,15 +64,10 @@ export async function createFallbackRecorder({
     'video/mp4',
     'video/webm;codecs=vp9',
   ];
-
   const mimeType = mimeCandidates.find(
-    (m) =>
-      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
+    (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
   );
-
-  if (!mimeType) {
-    throw new Error('Browser tidak mendukung MediaRecorder untuk MP4.');
-  }
+  if (!mimeType) throw new Error('Browser tidak mendukung MediaRecorder untuk MP4.');
 
   const recorder = new MediaRecorder(stream, {
     mimeType,
