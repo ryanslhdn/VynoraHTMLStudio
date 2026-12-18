@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  Clock, Monitor, Film, Droplet, FileVideo, Minus, Plus,
+  Clock, Monitor, Film, Droplet, Minus, Plus,
   AlertTriangle, Sparkles, Image as ImageIcon, Camera,
   Palette, Layers, Dices, Package, FileText,
 } from 'lucide-react';
@@ -37,30 +37,36 @@ export default function ExportPanel({
   );
 
   function update(patch) { onChange({ ...settings, ...patch }); }
+
   function handleModeClick(nextMode) {
     if (disabled || nextMode === mode) return;
     onModeChange(nextMode);
   }
+
   function handleCaptureTimeChange(val) {
     const clamped = Math.max(0, Math.min(duration, Number(val) || 0));
     update({ captureTime: clamped });
     onCaptureTimeChange?.(clamped);
   }
+
   function randomizeSeed() {
     const nextSeed = Math.floor(Math.random() * 0xffffffff) >>> 0;
     update({ seed: nextSeed });
     onSeedChange?.(nextSeed);
   }
 
-  const videoFormat = settings.format === 'mov' ? 'mov' : 'mp4';
-  const isTrueAlpha = settings.transparent && videoFormat === 'mov';
-  const isGreenScreen = settings.transparent && videoFormat === 'mp4';
+  // Transparent toggle: koersi format secara otomatis
+  function handleTransparentToggle(value) {
+    if (value) {
+      update({ transparent: true, format: 'mov' });
+    } else {
+      update({ transparent: false, format: 'mp4' });
+    }
+  }
 
-  const outputSummary = isTrueAlpha
+  const outputSummary = settings.transparent
     ? 'MOV ProRes 4444 (True Alpha)'
-    : isGreenScreen
-    ? 'MP4 Green Screen (#00FF00)'
-    : `${videoFormat.toUpperCase()} (H.264)`;
+    : 'MP4 (H.264)';
 
   return (
     <div className="card">
@@ -186,66 +192,50 @@ export default function ExportPanel({
             </div>
           </div>
 
-          {/* Transparent: Yes / No saja */}
+          {/* Transparent — toggle satu-satunya yang menentukan format */}
           <div className="settings-section">
             <div className="settings-label"><Droplet size={12} /> Transparent Background</div>
             <div className="segmented">
               <button
                 className={`segmented-item ${settings.transparent ? 'active' : ''}`}
-                onClick={() => update({ transparent: true })}
+                onClick={() => handleTransparentToggle(true)}
               >
-                Yes
+                Yes · MOV Alpha
               </button>
               <button
                 className={`segmented-item ${!settings.transparent ? 'active' : ''}`}
-                onClick={() => update({ transparent: false })}
+                onClick={() => handleTransparentToggle(false)}
               >
-                No
+                No · MP4
               </button>
             </div>
 
-            {settings.transparent && videoFormat === 'mov' && (
+            {settings.transparent && (
               <div className="settings-hint">
-                True Alpha via <strong>ProRes 4444</strong>. File ini siap Adobe Stock.
-                Untuk melihat transparansi, buka di <strong>QuickTime / Premiere / DaVinci</strong> (bukan Windows Media Player / Chrome).
+                Output: <strong style={{ color: 'var(--text)' }}>MOV ProRes 4444 (True Alpha)</strong>.
+                File .mov dengan alpha channel asli — siap untuk Adobe Stock.
+                Untuk melihat transparansi, buka di <strong>QuickTime / Premiere / DaVinci</strong>
+                {' '}(bukan Chrome / Windows Media Player).
+                <br />
+                <br />
+                <strong>Penting:</strong> pastikan kode HTML Anda memiliki{' '}
+                <code style={{ fontFamily: 'var(--font-mono)' }}>body { '{ background: transparent }' }</code>{' '}
+                dan menggunakan <code style={{ fontFamily: 'var(--font-mono)' }}>ctx.clearRect()</code>{' '}
+                (bukan <code style={{ fontFamily: 'var(--font-mono)' }}>fillRect()</code> dengan warna solid).
               </div>
             )}
 
-            {settings.transparent && videoFormat === 'mp4' && (
+            {!settings.transparent && (
               <div className="settings-hint">
-                MP4 H.264 tidak mendukung alpha. Vynora memakai{' '}
-                <strong>Green Screen (#00FF00)</strong>. Di CapCut/Premiere, gunakan{' '}
-                <strong>Chroma Key</strong> untuk menghapus hijau.
+                Output: <strong style={{ color: 'var(--text)' }}>MP4 H.264</strong>.
+                Background mengikuti kode HTML Anda. Jika kode tidak mengisi background,
+                encoder akan menambahkan warna hitam solid.
               </div>
             )}
-          </div>
-
-          {/* Format: .mp4 / .mov saja */}
-          <div className="settings-section">
-            <div className="settings-label"><FileVideo size={12} /> Format Video</div>
-            <div className="segmented">
-              <button
-                className={`segmented-item ${videoFormat === 'mp4' ? 'active' : ''}`}
-                onClick={() => update({ format: 'mp4' })}
-              >
-                .mp4
-              </button>
-              <button
-                className={`segmented-item ${videoFormat === 'mov' ? 'active' : ''}`}
-                onClick={() => update({ format: 'mov' })}
-              >
-                .mov
-              </button>
-            </div>
-
-            <div className="settings-hint" style={{ marginTop: 8 }}>
-              Output: <strong style={{ color: 'var(--text)' }}>{outputSummary}</strong>
-            </div>
           </div>
         </>
       ) : (
         <>
-          {/* Image mode tetap seperti sebelumnya (tidak diubah) */}
           <div className="settings-section">
             <div className="settings-label"><Camera size={12} /> Capture Time (Frame yang diambil)</div>
             <div className="settings-controls">
