@@ -216,8 +216,8 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
       } else if (!forwardOnly) {
         recreateRunner(tSec);
       }
-      // Jika forwardOnly dan target sedikit di belakang lastTickMs (jitter rAF),
-      // abaikan — jangan recreate iframe agar tidak kedap-kedip.
+      // forwardOnly && targetMs < lastTickMs-1 -> sengaja di-skip,
+      // jangan recreate runner supaya preview tidak kedap-kedip.
     },
     [fastForwardAndDraw, recreateRunner]
   );
