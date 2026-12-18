@@ -1,18 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import { IframeRunner } from '../core/IframeRunner.js';
 import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
-import {
-  exportTransparentMovProRes,
-  exportTransparentMovPng,
-} from '../core/ffmpegTransparent.js';
+import { exportTransparentMovProRes } from '../core/ffmpegTransparent.js';
 
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
-  const [progress, setProgress] = useState({
-    current: 0,
-    total: 0,
-    phase: 'idle',
-  });
+  const [progress, setProgress] = useState({ current: 0, total: 0, phase: 'idle' });
   const [outputUrl, setOutputUrl] = useState(null);
   const [outputMeta, setOutputMeta] = useState(null);
   const [error, setError] = useState(null);
@@ -21,9 +14,7 @@ export function useVideoExporter() {
   const cancelRef = useRef(false);
   const objectUrlRef = useRef(null);
 
-  const cancel = useCallback(() => {
-    cancelRef.current = true;
-  }, []);
+  const cancel = useCallback(() => { cancelRef.current = true; }, []);
 
   const reset = useCallback(() => {
     if (objectUrlRef.current) {
@@ -53,22 +44,12 @@ export function useVideoExporter() {
       duration,
       format = 'mp4',
       transparent = false,
-      transparentCodec = 'prores4444',
       seed = 1,
     } = opts;
 
-    if (!code?.trim()) {
-      setError('Kode HTML kosong. Tempel kode dulu.');
-      return null;
-    }
-    if (!width || !height) {
-      setError('Resolusi tidak valid.');
-      return null;
-    }
-    if (!duration || duration <= 0) {
-      setError('Durasi harus lebih dari 0.');
-      return null;
-    }
+    if (!code?.trim()) { setError('Kode HTML kosong. Tempel kode dulu.'); return null; }
+    if (!width || !height) { setError('Resolusi tidak valid.'); return null; }
+    if (!duration || duration <= 0) { setError('Durasi harus lebih dari 0.'); return null; }
 
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -95,16 +76,11 @@ export function useVideoExporter() {
         `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
         `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-      // ROUTE A: MOV True Alpha (ProRes 4444 atau PNG RGBA) via FFmpeg
+      // === ROUTE A: MOV True Alpha (ProRes 4444) via FFmpeg ===
       if (useTrueAlphaMov) {
         setProgress({ current: 0, total: 1, phase: 'loading-ffmpeg' });
 
-        const fn =
-          transparentCodec === 'mov-png'
-            ? exportTransparentMovPng
-            : exportTransparentMovProRes;
-
-        const { blob, meta } = await fn({
+        const { blob, meta } = await exportTransparentMovProRes({
           code,
           width,
           height,
@@ -120,9 +96,7 @@ export function useVideoExporter() {
         const url = URL.createObjectURL(blob);
         objectUrlRef.current = url;
 
-        const tag =
-          transparentCodec === 'mov-png' ? 'png-alpha' : 'prores4444';
-        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-${tag}.mov`;
+        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-prores4444.mov`;
         const fullMeta = { ...meta, filename };
 
         setOutputUrl(url);
@@ -131,12 +105,12 @@ export function useVideoExporter() {
         return { blob, meta: fullMeta };
       }
 
-      // ROUTE B: Native MP4 H.264 (opaque atau green screen)
+      // === ROUTE B: Native MP4 H.264 (Opaque atau Green Screen) ===
       const totalFrames = Math.max(1, Math.round(duration * fps));
       setProgress({ current: 0, total: totalFrames, phase: 'loading-iframe' });
 
       runner = new IframeRunner(code, width, height, {
-        transparent: useGreenScreen,
+        transparent: useGreenScreen, // Green screen butuh background user di-skip
         seed,
       });
       await runner.ready();
@@ -173,12 +147,7 @@ export function useVideoExporter() {
         const userCanvas = runner.captureAtTime(tSec * 1000);
         await encoder.addFrame(userCanvas, tSec, frameDur);
 
-        setProgress({
-          current: i + 1,
-          total: totalFrames,
-          phase: 'encoding',
-        });
-
+        setProgress({ current: i + 1, total: totalFrames, phase: 'encoding' });
         if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
       }
 
@@ -219,27 +188,14 @@ export function useVideoExporter() {
     } catch (e) {
       console.error('[vynora] Render error:', e);
       setError(e?.message || String(e));
-      try {
-        await encoder?.cancel?.();
-      } catch {}
+      try { await encoder?.cancel?.(); } catch {}
       return null;
     } finally {
-      try {
-        runner?.destroy();
-      } catch {}
+      try { runner?.destroy(); } catch {}
       isRenderingRef.current = false;
       setIsRendering(false);
     }
   }, []);
 
-  return {
-    isRendering,
-    progress,
-    outputUrl,
-    outputMeta,
-    error,
-    render,
-    cancel,
-    reset,
-  };
+  return { isRendering, progress, outputUrl, outputMeta, error, render, cancel, reset };
 }
