@@ -45,9 +45,6 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
     }
   }, [pw, ph]);
 
-  // FIXED: race condition pada handling pending + busy flag.
-  // Sebelumnya finally { reinitBusyRef.current = false } menimpa busy=true
-  // yang di-set oleh recursive call → bisa terjadi dua reinit paralel.
   const recreateRunner = useCallback(
     async (targetSec) => {
       if (reinitBusyRef.current) {
@@ -107,8 +104,6 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
 
       reinitBusyRef.current = false;
 
-      // Proses pending setelah busy dilepas, supaya recursive call
-      // bisa langsung men-set busy=true dengan benar.
       if (pendingSeekRef.current !== null) {
         const next = pendingSeekRef.current;
         pendingSeekRef.current = null;
@@ -118,7 +113,6 @@ export function usePreviewRenderer({ code, width, height, seed = 1, transparent 
     [drawCurrent]
   );
 
-  // Main effect — recreate runner saat code/size/seed/transparent/reload berubah
   useEffect(() => {
     let cancelled = false;
 
