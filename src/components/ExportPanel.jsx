@@ -3,6 +3,8 @@ import {
   Clock,
   Monitor,
   Film,
+  Droplet,
+  FileVideo,
   Minus,
   Plus,
   AlertTriangle,
@@ -14,12 +16,12 @@ import {
   Dices,
   Package,
   FileText,
+  PlayCircle,
 } from 'lucide-react';
 import {
   RESOLUTIONS,
   IMAGE_RESOLUTIONS,
   FPS_OPTIONS,
-  VIDEO_FORMATS,
   validateAdobeStock,
 } from '../presets/adobeStock.js';
 import { formatBytes } from '../utils/format.js';
@@ -78,12 +80,16 @@ export default function ExportPanel({
     onSeedChange?.(nextSeed);
   }
 
-  const activeVideoFormat = useMemo(
-    () =>
-      VIDEO_FORMATS.find((f) => f.key === settings.videoFormat) ||
-      VIDEO_FORMATS[0],
-    [settings.videoFormat]
-  );
+  const videoFormat = settings.format === 'mov' ? 'mov' : 'mp4';
+  const isTrueAlpha = settings.transparent && videoFormat === 'mov';
+  const isGreenScreen = settings.transparent && videoFormat === 'mp4';
+  const transparentCodec = settings.transparentCodec || 'prores4444';
+
+  const outputSummary = isTrueAlpha
+    ? `MOV ${transparentCodec === 'mov-png' ? 'PNG (RGBA)' : 'ProRes 4444'} (True Alpha)`
+    : isGreenScreen
+    ? 'MP4 Green Screen (#00FF00)'
+    : `${videoFormat.toUpperCase()} (H.264)`;
 
   return (
     <div className="card">
@@ -166,10 +172,6 @@ export default function ExportPanel({
             <Dices size={13} />
             <span className="btn-label">Acak</span>
           </button>
-        </div>
-        <div className="settings-hint">
-          Animasi dengan <code>Math.random()</code> jadi konsisten antar preview,
-          video, dan image.
         </div>
       </div>
 
@@ -275,44 +277,133 @@ export default function ExportPanel({
 
           <div className="settings-section">
             <div className="settings-label">
-              <Layers size={12} />
-              Output Video (Adobe Stock)
+              <Droplet size={12} />
+              Transparent Background
             </div>
-            <div
-              className="pill-group"
-              style={{ flexDirection: 'column', alignItems: 'stretch' }}
-            >
-              {VIDEO_FORMATS.map((f) => (
-                <button
-                  key={f.key}
-                  className={`pill ${
-                    activeVideoFormat.key === f.key ? 'active' : ''
-                  }`}
-                  onClick={() => update({ videoFormat: f.key })}
-                  style={{
-                    height: 'auto',
-                    padding: '10px 14px',
-                    borderRadius: 8,
-                    textAlign: 'left',
-                    justifyContent: 'flex-start',
-                    whiteSpace: 'normal',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{f.label}</div>
-                    <div style={{ fontSize: 11, opacity: 0.75, marginTop: 2 }}>
-                      {f.desc}
-                    </div>
-                  </div>
-                </button>
-              ))}
+            <div className="segmented">
+              <button
+                className={`segmented-item ${
+                  settings.transparent ? 'active' : ''
+                }`}
+                onClick={() => update({ transparent: true })}
+              >
+                Yes
+              </button>
+              <button
+                className={`segmented-item ${
+                  !settings.transparent ? 'active' : ''
+                }`}
+                onClick={() => update({ transparent: false })}
+              >
+                No
+              </button>
             </div>
+
+            {settings.transparent && (
+              <div className="settings-hint">
+                {videoFormat === 'mov' ? (
+                  <>
+                    <strong style={{ color: 'var(--text)' }}>True Alpha</strong>{' '}
+                    via FFmpeg.wasm. Pilih codec{' '}
+                    <strong>
+                      {transparentCodec === 'mov-png'
+                        ? 'MOV PNG (RGBA)'
+                        : 'ProRes 4444'}
+                    </strong>
+                    . Gunakan VLC / CapCut / Premiere untuk melihat alpha.
+                  </>
+                ) : (
+                  <>
+                    MP4 H.264 tidak mendukung alpha. Vynora memakai{' '}
+                    <strong>Green Screen (#00FF00)</strong> agar valid Adobe
+                    Stock dan bisa di-chroma key.
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="settings-section">
+            <div className="settings-label">
+              <FileVideo size={12} />
+              Format Video
+            </div>
+            <div className="segmented">
+              <button
+                className={`segmented-item ${
+                  videoFormat === 'mp4' ? 'active' : ''
+                }`}
+                onClick={() => update({ format: 'mp4' })}
+              >
+                .mp4
+              </button>
+              <button
+                className={`segmented-item ${
+                  videoFormat === 'mov' ? 'active' : ''
+                }`}
+                onClick={() => update({ format: 'mov' })}
+              >
+                .mov
+              </button>
+            </div>
+
+            {isTrueAlpha && (
+              <div style={{ marginTop: 10 }}>
+                <div className="settings-label" style={{ marginBottom: 6 }}>
+                  <Layers size={12} />
+                  Codec MOV (True Alpha)
+                </div>
+                <div className="segmented">
+                  <button
+                    className={`segmented-item ${
+                      transparentCodec === 'prores4444' ? 'active' : ''
+                    }`}
+                    onClick={() =>
+                      update({ transparentCodec: 'prores4444' })
+                    }
+                  >
+                    ProRes 4444
+                  </button>
+                  <button
+                    className={`segmented-item ${
+                      transparentCodec === 'mov-png' ? 'active' : ''
+                    }`}
+                    onClick={() => update({ transparentCodec: 'mov-png' })}
+                  >
+                    PNG (RGBA)
+                  </button>
+                </div>
+                <div className="settings-hint" style={{ marginTop: 6 }}>
+                  Jika CapCut tidak membaca alpha ProRes, pilih{' '}
+                  <strong>PNG (RGBA)</strong> — alpha lebih universal.
+                </div>
+              </div>
+            )}
+
             <div className="settings-hint" style={{ marginTop: 8 }}>
               Output:{' '}
-              <strong style={{ color: 'var(--text)' }}>
-                {activeVideoFormat.label}
-              </strong>
+              <strong style={{ color: 'var(--text)' }}>{outputSummary}</strong>
             </div>
+
+            {isTrueAlpha && (
+              <div
+                className="warning-item"
+                style={{
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  background: 'rgba(59, 130, 246, 0.08)',
+                  border: '1px solid rgba(59, 130, 246, 0.25)',
+                  borderRadius: 8,
+                }}
+              >
+                <PlayCircle size={13} style={{ color: '#60a5fa' }} />
+                <span style={{ color: '#93c5fd', fontSize: 11.5 }}>
+                  MOV ProRes 4444 tidak diputar native di Windows Media Player /
+                  Chrome. Gunakan VLC, CapCut, Premiere, atau langsung upload ke
+                  Adobe Stock.
+                </span>
+              </div>
+            )}
           </div>
         </>
       ) : (
@@ -361,9 +452,6 @@ export default function ExportPanel({
                 <span className="btn-label">Sync ke preview</span>
               </button>
             </div>
-            <div className="settings-hint">
-              Frame diambil pada detik ini (simulasi 60fps dari 0 agar akurat).
-            </div>
           </div>
 
           <div className="settings-section">
@@ -388,11 +476,6 @@ export default function ExportPanel({
               >
                 JPEG
               </button>
-            </div>
-            <div className="settings-hint">
-              {settings.imageFormat === 'png'
-                ? 'PNG transparan tanpa background — sesuai aturan Transparent PNG Adobe Stock.'
-                : 'JPEG tanpa transparansi — sesuai aturan Images (JPEG) Adobe Stock.'}
             </div>
 
             {settings.imageFormat === 'png' && (
@@ -428,7 +511,8 @@ export default function ExportPanel({
                       Auto-skip background penuh (Direkomendasikan)
                     </strong>
                     <br />
-                    Melewati <code>fillRect(0,0,w,h)</code> opak agar transparansi native.
+                    Melewati <code>fillRect(0,0,w,h)</code> opak agar
+                    transparansi native.
                   </span>
                 </label>
 
@@ -556,7 +640,7 @@ export default function ExportPanel({
           {settings.width}×{settings.height}
           <br />
           {mode === 'video'
-            ? `${settings.fps} FPS · ${settings.duration}s · ${activeVideoFormat.label}`
+            ? `${settings.fps} FPS · ${settings.duration}s · ${outputSummary}`
             : `${imageMP.toFixed(2)} MP · ${
                 settings.imageFormat === 'jpeg' ? '.jpg' : '.png'
               }${settings.imageFormat === 'png' ? ' (alpha)' : ''} @ ${Number(
