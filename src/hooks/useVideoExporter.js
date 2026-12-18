@@ -4,7 +4,11 @@ import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
 
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0, phase: 'idle' });
+  const [progress, setProgress] = useState({
+    current: 0,
+    total: 0,
+    phase: 'idle',
+  });
   const [outputUrl, setOutputUrl] = useState(null);
   const [outputMeta, setOutputMeta] = useState(null);
   const [error, setError] = useState(null);
@@ -13,7 +17,9 @@ export function useVideoExporter() {
   const cancelRef = useRef(false);
   const objectUrlRef = useRef(null);
 
-  const cancel = useCallback(() => { cancelRef.current = true; }, []);
+  const cancel = useCallback(() => {
+    cancelRef.current = true;
+  }, []);
 
   const reset = useCallback(() => {
     if (objectUrlRef.current) {
@@ -35,11 +41,29 @@ export function useVideoExporter() {
       return null;
     }
 
-    const { code, width, height, fps, duration, format, transparent, seed = 1 } = opts;
+    const {
+      code,
+      width,
+      height,
+      fps,
+      duration,
+      format,
+      transparent,
+      seed = 1,
+    } = opts;
 
-    if (!code?.trim()) { setError('Kode HTML kosong. Tempel kode dulu.'); return null; }
-    if (!width || !height) { setError('Resolusi tidak valid.'); return null; }
-    if (!duration || duration <= 0) { setError('Durasi harus lebih dari 0.'); return null; }
+    if (!code?.trim()) {
+      setError('Kode HTML kosong. Tempel kode dulu.');
+      return null;
+    }
+    if (!width || !height) {
+      setError('Resolusi tidak valid.');
+      return null;
+    }
+    if (!duration || duration <= 0) {
+      setError('Durasi harus lebih dari 0.');
+      return null;
+    }
 
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -55,23 +79,52 @@ export function useVideoExporter() {
     const totalFrames = Math.max(1, Math.round(duration * fps));
     setProgress({ current: 0, total: totalFrames, phase: 'init' });
 
+    // Normalisasi format: hanya mp4 atau mov.
+    const normalizedFormat = format === 'mov' ? 'mov' : 'mp4';
+
+    // H.264 tidak mendukung alpha.
+    // Jika user pilih transparan, otomatis pakai Green Screen #00FF00.
+    const greenScreen = !!transparent;
+
     let runner = null;
     let encoder = null;
 
     try {
       setProgress((p) => ({ ...p, phase: 'loading-iframe' }));
-      runner = new IframeRunner(code, width, height, { transparent, seed });
+
+      runner = new IframeRunner(code, width, height, {
+        transparent: !!transparent,
+        seed,
+      });
       await runner.ready();
 
       if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
 
       let usedFallback = false;
+
       try {
-        encoder = await createEncoder({ width, height, fps, format, transparent });
+        encoder = await createEncoder({
+          width,
+          height,
+          fps,
+          format: normalizedFormat,
+          transparent: !!transparent,
+          greenScreen,
+        });
         console.info('[vynora] Encoder: WebCodecs (mediabunny)');
       } catch (err) {
-        console.warn('[vynora] WebCodecs gagal, fallback ke MediaRecorder:', err.message);
-        encoder = await createFallbackRecorder({ width, height, fps, format, transparent });
+        console.warn(
+          '[vynora] WebCodecs gagal, fallback ke MediaRecorder:',
+          err.message
+        );
+        encoder = await createFallbackRecorder({
+          width,
+          height,
+          fps,
+          format: normalizedFormat,
+          transparent: !!transparent,
+          greenScreen,
+        });
         usedFallback = true;
         console.info('[vynora] Encoder: MediaRecorder (fallback)');
       }
@@ -81,11 +134,17 @@ export function useVideoExporter() {
 
       for (let i = 0; i < totalFrames; i++) {
         if (cancelRef.current) throw new Error('Dibatalkan pengguna.');
+
         const tSec = i / fps;
         const userCanvas = runner.captureAtTime(tSec * 1000);
         await encoder.addFrame(userCanvas, tSec, frameDur);
 
-        setProgress({ current: i + 1, total: totalFrames, phase: 'encoding' });
+        setProgress({
+          current: i + 1,
+          total: totalFrames,
+          phase: 'encoding',
+        });
+
         if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
       }
 
@@ -93,7 +152,10 @@ export function useVideoExporter() {
 
       setProgress((p) => ({ ...p, phase: 'finalizing' }));
       const blob = await encoder.finalize();
-      if (!blob || blob.size === 0) throw new Error('Encoder menghasilkan file kosong.');
+
+      if (!blob || blob.size === 0) {
+        throw new Error('Encoder menghasilkan file kosong.');
+      }
 
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
@@ -104,35 +166,60 @@ export function useVideoExporter() {
         `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
         `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-      const ext = transparent ? 'webm' : format;
-      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps.${ext}`;
+      const ext = normalizedFormat === 'mov' ? 'mov' : 'mp4';
+      const greenTag = greenScreen ? '-greenscreen' : '';
+      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${greenTag}.${ext}`;
 
       const meta = {
         type: 'video',
         size: blob.size,
         format: ext,
-        width, height, fps, duration, transparent,
+        width,
+        height,
+        fps,
+        duration,
+        // File H.264 tidak punya alpha channel.
+        transparent: false,
+        greenScreen,
         filename,
         usedFallback,
         seed,
+        adobeReady: true,
       };
 
       setOutputUrl(url);
       setOutputMeta(meta);
-      setProgress({ current: totalFrames, total: totalFrames, phase: 'done' });
+      setProgress({
+        current: totalFrames,
+        total: totalFrames,
+        phase: 'done',
+      });
 
       return { blob, meta };
     } catch (e) {
       console.error('[vynora] Render error:', e);
       setError(e?.message || String(e));
-      try { await encoder?.cancel?.(); } catch {}
+      try {
+        await encoder?.cancel?.();
+      } catch {}
       return null;
     } finally {
-      try { runner?.destroy(); } catch {}
+      try {
+        runner?.destroy();
+      } catch {}
       isRenderingRef.current = false;
       setIsRendering(false);
     }
   }, []);
 
-  return { isRendering, progress, outputUrl, outputMeta, error, render, cancel, reset };
+  return {
+    isRendering,
+    progress,
+    outputUrl,
+    outputMeta,
+    error,
+    render,
+    cancel,
+    reset,
+  };
 }
