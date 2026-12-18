@@ -1,14 +1,3 @@
-// Aturan Adobe Stock Video (sesuai halaman upload contributor):
-// - Resolusi min 1280×720 (disarankan FHD / 4K)
-// - Format: MOV, MP4, MPG, AVI
-// - Codec disarankan: H264, ProRes, PNG
-// - Durasi: 5–60 detik
-// - Ukuran maks: 3.900 MB
-//
-// Image:
-// - JPEG: min 4 MP, max 100 MP, max 45 MB
-// - Transparent PNG: tanpa background, min 4 MP, max 100 MP, max 45 MB
-
 export const ASPECTS = {
   '16:9': { label: '16:9', ratio: 16 / 9 },
   '9:16': { label: '9:16', ratio: 9 / 16 },
@@ -44,25 +33,6 @@ export const ALL_RESOLUTIONS = [...RESOLUTIONS, ...IMAGE_RESOLUTIONS];
 
 export const FPS_OPTIONS = [24, 25, 30, 50, 60];
 
-// Satu pilihan output untuk video — tidak ada toggle saling bertabrakan
-export const VIDEO_FORMATS = [
-  {
-    key: 'mp4',
-    label: 'MP4 (H.264)',
-    desc: 'Video standar · Opaque · Cepat native · Adobe Stock',
-  },
-  {
-    key: 'mov-alpha',
-    label: 'MOV ProRes 4444 (True Alpha)',
-    desc: 'Transparan asli · Kualitas studio · Adobe Stock (FFmpeg)',
-  },
-  {
-    key: 'mp4-greenscreen',
-    label: 'MP4 Green Screen (#00FF00)',
-    desc: 'Chroma Key · Cepat native · Adobe Stock',
-  },
-];
-
 export const ADOBE_RULES = {
   video: {
     minDuration: 5,
@@ -86,7 +56,8 @@ export function validateAdobeStock(settings) {
     width = 0,
     height = 0,
     fps = 60,
-    videoFormat = 'mp4',
+    format = 'mp4',
+    transparent = false,
     imageFormat = 'png',
   } = settings || {};
 
@@ -114,22 +85,26 @@ export function validateAdobeStock(settings) {
     if (fps === 48) {
       warnings.push('48 FPS ditolak Adobe Stock — gunakan 24/25/30/50/60 FPS.');
     }
-    if (videoFormat === 'mov-alpha') {
+    if (transparent && format === 'mov') {
       if (duration * fps > 600) {
         warnings.push(
-          'MOV ProRes 4444 via FFmpeg.wasm berat untuk >600 frame. Pertimbangkan 5–10 detik atau MP4 Green Screen.'
+          'MOV True Alpha via FFmpeg.wasm berat untuk >600 frame. Pertimbangkan 5–10 detik.'
         );
       }
       if (width >= 3840) {
         warnings.push(
-          'ProRes 4444 4K di browser butuh RAM besar dan bisa lambat.'
+          'MOV True Alpha 4K di browser butuh RAM besar dan bisa lambat.'
         );
       }
+    }
+    if (transparent && format === 'mp4') {
+      warnings.push(
+        'MP4 H.264 tidak punya alpha — Vynora otomatis pakai Green Screen #00FF00.'
+      );
     }
     return warnings;
   }
 
-  // Image mode
   const pixels = width * height;
   const mp = pixels / 1e6;
 
