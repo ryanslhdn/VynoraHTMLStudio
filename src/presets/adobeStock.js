@@ -1,3 +1,7 @@
+// ============================================================
+// Vynora Studio — Adobe Stock presets & validation
+// ============================================================
+
 export const ASPECTS = {
   '16:9': { label: '16:9', ratio: 16 / 9 },
   '9:16': { label: '9:16', ratio: 9 / 16 },
@@ -33,14 +37,79 @@ export const ALL_RESOLUTIONS = [...RESOLUTIONS, ...IMAGE_RESOLUTIONS];
 
 export const FPS_OPTIONS = [24, 25, 30, 50, 60];
 
+// Daftar format video untuk UI versi ringkas (3 kartu output)
+export const VIDEO_FORMATS = [
+  {
+    key: 'mp4',
+    label: 'MP4 (H.264)',
+    desc: 'Video standar · Opaque · Cepat native · Adobe Stock',
+  },
+  {
+    key: 'mov-alpha',
+    label: 'MOV ProRes 4444 (True Alpha)',
+    desc: 'Transparan asli · Kualitas studio · Adobe Stock (FFmpeg)',
+  },
+  {
+    key: 'mp4-greenscreen',
+    label: 'MP4 Green Screen (#00FF00)',
+    desc: 'Chroma Key · Cepat native · Adobe Stock',
+  },
+];
+
+// Alias agar kompatibel jika ada komponen lama yang mengimpor TRANSPARENT_METHODS
+export const TRANSPARENT_METHODS = [
+  {
+    key: 'prores4444',
+    label: 'MOV ProRes 4444',
+    desc: 'Alpha asli · Kualitas studio · Direkomendasikan Adobe Stock',
+    format: 'mov',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'mov-png',
+    label: 'MOV PNG Codec',
+    desc: 'Alpha asli · Lossless · Adobe Stock (codec PNG)',
+    format: 'mov',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'png-zip',
+    label: 'PNG Sequence (ZIP)',
+    desc: 'Alpha asli · Frame-by-frame PNG',
+    format: 'zip',
+    native: false,
+    adobeStock: true,
+  },
+  {
+    key: 'greenscreen',
+    label: 'MP4 Green Screen',
+    desc: 'Chroma Key #00FF00 · Cepat native · Adobe Stock',
+    format: 'mp4',
+    native: true,
+    adobeStock: true,
+  },
+  {
+    key: 'webm-alpha',
+    label: 'WebM VP9 Alpha',
+    desc: 'Alpha asli · Cepat native · Bukan untuk Adobe Stock',
+    format: 'webm',
+    native: true,
+    adobeStock: false,
+  },
+];
+
 export const ADOBE_RULES = {
   video: {
     minDuration: 5,
     maxDuration: 60,
     minWidth: 1280,
     minHeight: 720,
+    minPixels: 2_000_000,
     maxFileSizeBytes: 3900 * 1024 ** 2,
     acceptedFormats: ['mp4', 'mov', 'mpg', 'avi'],
+    acceptedCodecs: ['h264', 'prores', 'png'],
   },
   image: {
     minPixels: 4_000_000,
@@ -49,7 +118,8 @@ export const ADOBE_RULES = {
   },
 };
 
-export function validateAdobeStock(settings) {
+export function validateAdobeStock(input) {
+  const settings = input || {};
   const {
     mode = 'video',
     duration = 10,
@@ -58,11 +128,14 @@ export function validateAdobeStock(settings) {
     fps = 60,
     format = 'mp4',
     transparent = false,
+    videoFormat = '',
+    transparentMethod = '',
     imageFormat = 'png',
-  } = settings || {};
+  } = settings;
 
   const warnings = [];
 
+  // ================= VIDEO =================
   if (mode === 'video') {
     if (duration < ADOBE_RULES.video.minDuration) {
       warnings.push(
@@ -85,10 +158,35 @@ export function validateAdobeStock(settings) {
     if (fps === 48) {
       warnings.push('48 FPS ditolak Adobe Stock — gunakan 24/25/30/50/60 FPS.');
     }
-    if (transparent && format === 'mov') {
+
+    // Normalisasi status transparan dari dua skema settings
+    const isMovAlpha =
+      videoFormat === 'mov-alpha' ||
+      (format === 'mov' && transparent === true) ||
+      transparentMethod === 'prores4444' ||
+      transparentMethod === 'mov-png';
+
+    const isMp4GreenScreen =
+      videoFormat === 'mp4-greenscreen' ||
+      (format === 'mp4' && transparent === true) ||
+      transparentMethod === 'greenscreen';
+
+    if (videoFormat === 'webm-alpha' || format === 'webm' || transparentMethod === 'webm-alpha') {
+      warnings.push(
+        'Format .webm TIDAK diterima Adobe Stock. Gunakan MP4 atau MOV.'
+      );
+    }
+
+    if (isMp4GreenScreen) {
+      warnings.push(
+        'MP4 H.264 tidak mendukung alpha channel — Vynora otomatis pakai Green Screen (#00FF00) agar valid Adobe Stock.'
+      );
+    }
+
+    if (isMovAlpha) {
       if (duration * fps > 600) {
         warnings.push(
-          'MOV True Alpha via FFmpeg.wasm berat untuk >600 frame. Pertimbangkan 5–10 detik.'
+          'MOV True Alpha (ProRes/PNG) via FFmpeg.wasm berat untuk >600 frame. Pertimbangkan durasi 5–10 detik.'
         );
       }
       if (width >= 3840) {
@@ -97,14 +195,11 @@ export function validateAdobeStock(settings) {
         );
       }
     }
-    if (transparent && format === 'mp4') {
-      warnings.push(
-        'MP4 H.264 tidak punya alpha — Vynora otomatis pakai Green Screen #00FF00.'
-      );
-    }
+
     return warnings;
   }
 
+  // ================= IMAGE =================
   const pixels = width * height;
   const mp = pixels / 1e6;
 
@@ -120,6 +215,14 @@ export function validateAdobeStock(settings) {
   }
   if (imageFormat !== 'png' && imageFormat !== 'jpeg') {
     warnings.push('Format gambar harus PNG atau JPEG.');
+  }
+  if (imageFormat === 'png' && !transparent) {
+    warnings.push(
+      'Untuk Transparent PNG Adobe Stock, pastikan PNG tanpa background.'
+    );
+  }
+  if (imageFormat === 'jpeg' && transparent) {
+    warnings.push('JPEG tidak mendukung transparansi — matikan transparan.');
   }
 
   return warnings;
