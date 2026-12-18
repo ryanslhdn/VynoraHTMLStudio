@@ -159,9 +159,6 @@ export default function App() {
     return () => clearTimeout(id);
   }, [code, aspect, exportMode, settings, save]);
 
-  // ---- Transformasi HTML untuk transparansi otomatis ----
-  // Saat video mode + transparent=yes, HTML disuntik patch agar render
-  // benar-benar transparan meski kode aslinya pakai background solid.
   const transformedCode = useMemo(() => {
     if (exportMode === 'video' && settings.transparent) {
       return transformHtmlForTransparency(code);
@@ -317,7 +314,7 @@ export default function App() {
         duration: settings.duration,
         format: settings.format === 'mov' ? 'mov' : 'mp4',
         transparent: settings.transparent,
-        transparentCodec: settings.transparentCodec || 'mov-png',
+        transparentCodec: 'mov-png',
         removeBackground: settings.removeBackground ?? true,
         seed: settings.seed ?? 1,
       });
@@ -411,7 +408,6 @@ export default function App() {
       let result = null;
 
       if (job.type === 'video') {
-        // Job video transparan → transformasi HTML agar bebas background solid
         const codeForVideo = job.transparent
           ? transformHtmlForTransparency(code)
           : code;
@@ -423,12 +419,11 @@ export default function App() {
           duration: settings.duration,
           format: job.format,
           transparent: job.transparent,
-          transparentCodec: job.transparentCodec || settings.transparentCodec,
+          transparentCodec: job.transparentCodec || 'mov-png',
           removeBackground: job.removeBackground ?? settings.removeBackground ?? true,
           seed: settings.seed ?? 1,
         });
       } else {
-        // Job image pakai kode asli (pixel removal dipakai untuk PNG alpha)
         result = await imageExporter.exportImage({
           code,
           width: job.width || settings.width,
