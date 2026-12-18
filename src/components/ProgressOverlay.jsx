@@ -28,8 +28,7 @@ export default function ProgressOverlay({
       'loading-iframe': 'Memuat kode HTML…',
       'loading-ffmpeg': 'Memuat encoder FFmpeg.wasm (pertama kali ±30 MB)…',
       'capturing-frames': `Menangkap frame transparan ${progress.current}/${progress.total}`,
-      'encoding-ffmpeg': `Mengode ProRes/PNG via FFmpeg (${progress.current}%)`,
-      'packing-zip': `Mengemas PNG Sequence ZIP (${progress.current}%)`,
+      'encoding-ffmpeg': `Mengode ProRes 4444 via FFmpeg (${progress.current}%)`,
       simulating: `Mensimulasikan animasi (${progress.current}/${progress.total} frame)`,
       capturing: 'Mengambil frame…',
       encoding:
@@ -75,8 +74,8 @@ export default function ProgressOverlay({
             </h3>
             <p className="overlay-subtitle">
               {outputMeta.transparent
-                ? 'True Alpha transparan — siap untuk Adobe Stock / editor'
-                : 'File siap diunduh'}
+                ? 'True Alpha transparan — siap untuk Adobe Stock'
+                : 'File siap diunduh dan diunggah ke Adobe Stock'}
             </p>
 
             <div className="overlay-meta">
