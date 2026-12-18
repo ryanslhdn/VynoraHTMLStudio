@@ -54,11 +54,16 @@ const DEFAULT_SETTINGS = {
   seed: 123456789,
 };
 
+/**
+ * Normalisasi settings yang dibaca dari draft/localStorage.
+ * Aturan baru: format ditentukan oleh flag transparent.
+ *  - transparent=true  → format='mov'  (ProRes 4444 True Alpha)
+ *  - transparent=false → format='mp4'  (H.264)
+ */
 function normalizeDraftSettings(draftSettings) {
   const s = { ...DEFAULT_SETTINGS, ...(draftSettings || {}) };
-  if (s.format !== 'mp4' && s.format !== 'mov') {
-    s.format = s.transparent ? 'mov' : 'mp4';
-  }
+  s.transparent = Boolean(s.transparent);
+  s.format = s.transparent ? 'mov' : 'mp4';
   if (!['png', 'jpeg'].includes(s.imageFormat)) {
     s.imageFormat = 'png';
   }
@@ -227,16 +232,30 @@ export default function App() {
     }
   }
 
+  /**
+   * handleSettingsChange — normalisasi format berdasarkan transparent.
+   * Aturan:
+   *   transparent=true  → format='mov'
+   *   transparent=false → format='mp4'
+   * Ini menjaga konsistensi antara UI, preview, dan exporter.
+   */
   function handleSettingsChange(nextSettings) {
     const resolutionChanged =
       nextSettings.width !== settings.width ||
       nextSettings.height !== settings.height;
 
-    setSettings(nextSettings);
+    // Koersi format — sumber kebenaran ada di flag transparent
+    const normalized = {
+      ...nextSettings,
+      transparent: Boolean(nextSettings.transparent),
+      format: nextSettings.transparent ? 'mov' : 'mp4',
+    };
+
+    setSettings(normalized);
 
     if (resolutionChanged) {
       const res = ALL_RESOLUTIONS.find(
-        (r) => r.width === nextSettings.width && r.height === nextSettings.height
+        (r) => r.width === normalized.width && r.height === normalized.height
       );
       if (res && res.aspect !== aspect) setAspect(res.aspect);
     }
@@ -267,7 +286,8 @@ export default function App() {
         height: settings.height,
         fps: settings.fps,
         duration: settings.duration,
-        format: settings.format === 'mov' ? 'mov' : 'mp4',
+        // format ditentukan oleh exporter berdasarkan transparent
+        format: settings.transparent ? 'mov' : 'mp4',
         transparent: settings.transparent,
         seed: settings.seed ?? 1,
       });
