@@ -16,6 +16,7 @@ import { usePreviewRenderer } from './hooks/usePreviewRenderer.js';
 import { useVideoExporter } from './hooks/useVideoExporter.js';
 import { useImageExporter } from './hooks/useImageExporter.js';
 import { useLocalDraft } from './hooks/useLocalDraft.js';
+import { transformHtmlForTransparency } from './utils/htmlTransform.js';
 import {
   ASPECTS,
   ALL_RESOLUTIONS,
@@ -158,8 +159,18 @@ export default function App() {
     return () => clearTimeout(id);
   }, [code, aspect, exportMode, settings, save]);
 
+  // ---- Transformasi HTML untuk transparansi otomatis ----
+  // Saat video mode + transparent=yes, HTML disuntik patch agar render
+  // benar-benar transparan meski kode aslinya pakai background solid.
+  const transformedCode = useMemo(() => {
+    if (exportMode === 'video' && settings.transparent) {
+      return transformHtmlForTransparency(code);
+    }
+    return code;
+  }, [code, exportMode, settings.transparent]);
+
   const preview = usePreviewRenderer({
-    code,
+    code: transformedCode,
     width: settings.width,
     height: settings.height,
     seed: settings.seed ?? 1,
@@ -299,7 +310,7 @@ export default function App() {
   function handleExport() {
     if (exportMode === 'video') {
       videoExporter.render({
-        code,
+        code: transformedCode,
         width: settings.width,
         height: settings.height,
         fps: settings.fps,
@@ -313,7 +324,7 @@ export default function App() {
     } else {
       const isPng = settings.imageFormat === 'png';
       imageExporter.exportImage({
-        code,
+        code: transformedCode,
         width: settings.width,
         height: settings.height,
         format: settings.imageFormat,
@@ -331,7 +342,7 @@ export default function App() {
   async function handleQuickSnapshot(atTime) {
     if (videoExporter.isRendering || imageExporter.isExporting) return;
     await imageExporter.exportImage({
-      code,
+      code: transformedCode,
       width: settings.width,
       height: settings.height,
       format: 'png',
@@ -400,8 +411,12 @@ export default function App() {
       let result = null;
 
       if (job.type === 'video') {
+        // Job video transparan → transformasi HTML agar bebas background solid
+        const codeForVideo = job.transparent
+          ? transformHtmlForTransparency(code)
+          : code;
         result = await videoExporter.render({
-          code,
+          code: codeForVideo,
           width: settings.width,
           height: settings.height,
           fps: settings.fps,
@@ -413,6 +428,7 @@ export default function App() {
           seed: settings.seed ?? 1,
         });
       } else {
+        // Job image pakai kode asli (pixel removal dipakai untuk PNG alpha)
         result = await imageExporter.exportImage({
           code,
           width: job.width || settings.width,
