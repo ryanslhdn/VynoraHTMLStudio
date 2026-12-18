@@ -4,10 +4,22 @@ import {
   BufferTarget,
   CanvasSource,
 } from 'mediabunny';
-import { suggestBitrate } from './codecSupport.js';
 
 const GREEN_SCREEN_COLOR = '#00FF00';
 const BLACK_COLOR = '#000000';
+
+/**
+ * Estimasi bitrate H.264 berdasarkan resolusi dan FPS.
+ * Dipisah di file ini (bukan self-import) agar Rollup tidak gagal resolve.
+ */
+export function suggestBitrate(width, height, fps, quality = 0.12) {
+  const pixels = Math.max(1, width * height);
+  const fpsSafe = Math.max(1, fps || 30);
+  const raw = pixels * fpsSafe * quality;
+  const minBitrate = 2_000_000;      // 2 Mbps minimum
+  const maxBitrate = 50_000_000;     // 50 Mbps maximum
+  return Math.max(minBitrate, Math.min(maxBitrate, Math.round(raw)));
+}
 
 export async function createEncoder({
   width,
@@ -71,69 +83,111 @@ export async function createFallbackRecorder({
   fps,
   greenScreen = false,
 }) {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = width;
+  workCanvas.height = height;
+  const ctx = workCanvas.getContext('2d', { alpha: false });
 
   if (!ctx) {
-    throw new Error('Gagal membuat 2D context untuk recorder.');
+    throw new Error('Gagal membuat 2D context untuk fallback recorder.');
   }
 
-  const stream = canvas.captureStream(fps);
   const mimeCandidates = [
-    'video/mp4;codecs=h264',
     'video/mp4;codecs=avc1.42E01E',
+    'video/mp4;codecs=avc1',
     'video/mp4',
     'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
   ];
 
-  const mimeType = mimeCandidates.find(
-    (m) =>
-      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
-  );
+  const mimeType =
+    mimeCandidates.find((m) =>
+      typeof MediaRecorder !== 'undefined' &&
+      MediaRecorder.isTypeSupported(m)
+    ) || '';
 
-  if (!mimeType) {
-    throw new Error('Browser tidak mendukung MediaRecorder untuk MP4.');
+  const hasCaptureStream = typeof workCanvas.captureStream === 'function';
+  if (!hasCaptureStream || typeof MediaRecorder === 'undefined') {
+    throw new Error('Browser tidak mendukung MediaRecorder / captureStream.');
   }
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType,
-    videoBitsPerSecond: suggestBitrate(width, height, fps),
-  });
+  const stream = workCanvas.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const supportsRequestFrame =
+    track && typeof track.requestFrame === 'function';
 
-  const chunks = [];
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size) chunks.push(e.data);
+  // Jika requestFrame tidak tersedia, pakai captureStream(fps) real-time
+  let fallbackStream = null;
+  if (!supportsRequestFrame) {
+    stream.getTracks().forEach((t) => t.stop());
+    fallbackStream = workCanvas.captureStream(fps);
+  }
+
+  const activeStream = fallbackStream || stream;
+  const recorderOptions = {
+    videoBitsPerSecond: suggestBitrate(width, height, fps),
+    ...(mimeType ? { mimeType } : {}),
   };
 
-  let stopped = false;
-  const stoppedPromise = new Promise((resolve) => {
-    recorder.onstop = () => {
-      stopped = true;
-      resolve(new Blob(chunks, { type: mimeType }));
-    };
+  const recorder = new MediaRecorder(activeStream, recorderOptions);
+  const chunks = [];
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  let stopResolve;
+  const stopped = new Promise((resolve) => {
+    stopResolve = resolve;
   });
 
+  recorder.onstop = () => stopResolve();
   recorder.start();
 
+  let finalized = false;
+  const intervalMs = 1000 / Math.max(1, fps);
+  const activeTrack = activeStream.getVideoTracks()[0];
+
   return {
-    async addFrame(srcCanvas) {
+    async addFrame(srcCanvas, tSec, durSec) {
       ctx.fillStyle = greenScreen ? GREEN_SCREEN_COLOR : BLACK_COLOR;
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(srcCanvas, 0, 0, width, height);
-      await new Promise((r) => setTimeout(r, 1000 / fps));
+
+      if (supportsRequestFrame && activeTrack && typeof activeTrack.requestFrame === 'function') {
+        activeTrack.requestFrame();
+        await new Promise((r) => setTimeout(r, 0));
+      } else {
+        await new Promise((r) => setTimeout(r, Math.max(4, intervalMs)));
+      }
     },
 
     async finalize() {
-      if (!stopped) recorder.stop();
-      return stoppedPromise;
+      if (finalized) throw new Error('Recorder sudah di-finalize');
+      finalized = true;
+
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+        await stopped;
+      }
+
+      activeStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+
+      const actualType = recorder.mimeType || mimeType || 'video/webm';
+      return new Blob(chunks, { type: actualType });
     },
 
     async cancel() {
       try {
         if (recorder.state !== 'inactive') recorder.stop();
+        activeStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
       } catch {}
+      finalized = true;
     },
   };
 }
