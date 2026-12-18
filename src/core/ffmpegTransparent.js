@@ -1,12 +1,27 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
-import JSZip from 'jszip';
 import { IframeRunner } from './IframeRunner.js';
 
 let ffmpegInstance = null;
 let ffmpegLoaded = false;
 
-const CORE_BASE_URL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
+// @ffmpeg/ffmpeg 0.12 di Vite memakai module worker -> WAJIB dist/esm
+const CDN_BASES = [
+  'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm',
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm',
+];
+
+async function loadFFmpegFromBase(ffmpeg, base) {
+  const coreURL = await toBlobURL(
+    `${base}/ffmpeg-core.js`,
+    'text/javascript'
+  );
+  const wasmURL = await toBlobURL(
+    `${base}/ffmpeg-core.wasm`,
+    'application/wasm'
+  );
+  await ffmpeg.load({ coreURL, wasmURL });
+}
 
 async function getFFmpeg(onStatus) {
   if (ffmpegInstance && ffmpegLoaded) return ffmpegInstance;
@@ -14,22 +29,30 @@ async function getFFmpeg(onStatus) {
   onStatus?.('loading-ffmpeg');
 
   const ffmpeg = new FFmpeg();
-
   ffmpeg.on('log', ({ message }) => {
-    // Log penting saja agar console tidak banjir
-    if (/error|Error|Invalid|failed/i.test(message)) {
+    if (/error|invalid|failed/i.test(message)) {
       console.warn('[ffmpeg]', message);
     }
   });
 
-  await ffmpeg.load({
-    coreURL: await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.js`, 'text/javascript'),
-    wasmURL: await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.wasm`, 'application/wasm'),
-  });
+  let lastErr = null;
+  for (const base of CDN_BASES) {
+    try {
+      await loadFFmpegFromBase(ffmpeg, base);
+      ffmpegInstance = ffmpeg;
+      ffmpegLoaded = true;
+      return ffmpeg;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[vynora] Gagal load FFmpeg dari ${base}:`, err.message);
+    }
+  }
 
-  ffmpegInstance = ffmpeg;
-  ffmpegLoaded = true;
-  return ffmpeg;
+  throw new Error(
+    `Gagal memuat FFmpeg.wasm dari semua CDN. Cek koneksi internet. Detail: ${
+      lastErr?.message || 'unknown'
+    }`
+  );
 }
 
 function drawAlphaFrame(userCanvas, width, height) {
@@ -54,13 +77,7 @@ async function canvasToPngBytes(canvas) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-/**
- * Ekspor frame PNG transparan lewat IframeRunner.
- * @param {object} params
- * @param {(p: object) => void} params.onProgress
- * @param {() => boolean} params.isCancelled
- */
-async function captureFrames({
+async function captureAllFrames({
   code,
   width,
   height,
@@ -89,7 +106,7 @@ async function captureFrames({
 
       await onEachFrame(alphaCanvas, i, totalFrames);
 
-      if (i % 3 === 0) {
+      if (i % 3 === 0 || i === totalFrames - 1) {
         onProgress?.({
           current: i + 1,
           total: totalFrames,
@@ -98,12 +115,6 @@ async function captureFrames({
         await new Promise((r) => setTimeout(r, 0));
       }
     }
-
-    onProgress?.({
-      current: totalFrames,
-      total: totalFrames,
-      phase: 'capturing-frames',
-    });
   } finally {
     try {
       runner.destroy();
@@ -114,17 +125,15 @@ async function captureFrames({
 }
 
 /**
- * Ekspor transparan via FFmpeg.wasm:
- * - codec: 'prores4444' | 'mov-png'
+ * Ekspor MOV ProRes 4444 (True Alpha) via FFmpeg.wasm.
  */
-export async function exportTransparentWithFFmpeg({
+export async function exportTransparentMovProRes({
   code,
   width,
   height,
   fps,
   duration,
   seed = 1,
-  codec = 'prores4444',
   onProgress,
   isCancelled,
 }) {
@@ -137,7 +146,7 @@ export async function exportTransparentWithFFmpeg({
 
   onProgress?.({ current: 0, total: totalFrames, phase: 'capturing-frames' });
 
-  await captureFrames({
+  await captureAllFrames({
     code,
     width,
     height,
@@ -158,49 +167,29 @@ export async function exportTransparentWithFFmpeg({
 
   const progressHandler = ({ progress }) => {
     const pct = Math.max(0, Math.min(100, Math.round((progress || 0) * 100)));
-    onProgress?.({
-      current: pct,
-      total: 100,
-      phase: 'encoding-ffmpeg',
-    });
+    onProgress?.({ current: pct, total: 100, phase: 'encoding-ffmpeg' });
   };
-
   ffmpeg.on('progress', progressHandler);
 
-  let outputName;
-  let args;
-
-  if (codec === 'prores4444') {
-    outputName = 'output.mov';
-    args = [
-      '-framerate', String(fps),
-      '-start_number', '1',
-      '-i', 'frame_%06d.png',
-      '-c:v', 'prores_ks',
-      '-profile:v', '4444',
-      '-pix_fmt', 'yuva444p10le',
-      '-vendor', 'apl0',
-      '-qscale:v', '9',
-      '-y',
-      outputName,
-    ];
-  } else if (codec === 'mov-png') {
-    outputName = 'output.mov';
-    args = [
-      '-framerate', String(fps),
-      '-start_number', '1',
-      '-i', 'frame_%06d.png',
-      '-c:v', 'png',
-      '-pix_fmt', 'rgba',
-      '-y',
-      outputName,
-    ];
-  } else {
-    throw new Error(`Codec transparan tidak didukung: ${codec}`);
-  }
+  const outputName = 'output.mov';
+  const args = [
+    '-framerate', String(fps),
+    '-start_number', '1',
+    '-i', 'frame_%06d.png',
+    '-c:v', 'prores_ks',
+    '-profile:v', '4444',
+    '-pix_fmt', 'yuva444p10le',
+    '-vendor', 'apl0',
+    '-qscale:v', '9',
+    '-y',
+    outputName,
+  ];
 
   try {
-    await ffmpeg.exec(args);
+    const ret = await ffmpeg.exec(args);
+    if (ret !== 0) {
+      throw new Error(`FFmpeg gagal encode ProRes (exit code ${ret}).`);
+    }
   } finally {
     try {
       ffmpeg.off('progress', progressHandler);
@@ -216,7 +205,6 @@ export async function exportTransparentWithFFmpeg({
 
   const blob = new Blob([data.buffer], { type: 'video/quicktime' });
 
-  // Bersihkan file virtual FS agar memori tidak menumpuk
   for (let i = 0; i < totalFrames; i++) {
     try {
       await ffmpeg.deleteFile(frameName(i));
@@ -225,8 +213,6 @@ export async function exportTransparentWithFFmpeg({
   try {
     await ffmpeg.deleteFile(outputName);
   } catch {}
-
-  const mp = (width * height) / 1_000_000;
 
   return {
     blob,
@@ -240,75 +226,7 @@ export async function exportTransparentWithFFmpeg({
       duration,
       transparent: true,
       greenScreen: false,
-      codec: codec === 'prores4444' ? 'ProRes 4444' : 'PNG (RGBA)',
-      mp,
-      seed,
-      adobeReady: true,
-    },
-  };
-}
-
-/**
- * Ekspor PNG Sequence transparan dalam ZIP.
- */
-export async function exportTransparentPngZip({
-  code,
-  width,
-  height,
-  fps,
-  duration,
-  seed = 1,
-  onProgress,
-  isCancelled,
-}) {
-  const totalFrames = Math.max(1, Math.round(duration * fps));
-  const zip = new JSZip();
-
-  onProgress?.({ current: 0, total: totalFrames, phase: 'capturing-frames' });
-
-  await captureFrames({
-    code,
-    width,
-    height,
-    fps,
-    duration,
-    seed,
-    onProgress,
-    isCancelled,
-    onEachFrame: async (alphaCanvas, index) => {
-      const bytes = await canvasToPngBytes(alphaCanvas);
-      zip.file(`frame_${String(index + 1).padStart(6, '0')}.png`, bytes);
-    },
-  });
-
-  if (isCancelled?.()) throw new Error('Dibatalkan pengguna.');
-
-  onProgress?.({ current: 0, total: 100, phase: 'packing-zip' });
-
-  const blob = await zip.generateAsync(
-    { type: 'blob', compression: 'STORE' }, // STORE lebih cepat untuk PNG (sudah terkompresi)
-    (metadata) => {
-      onProgress?.({
-        current: Math.round(metadata.percent),
-        total: 100,
-        phase: 'packing-zip',
-      });
-    }
-  );
-
-  return {
-    blob,
-    meta: {
-      type: 'video',
-      size: blob.size,
-      format: 'zip',
-      width,
-      height,
-      fps,
-      duration,
-      transparent: true,
-      greenScreen: false,
-      codec: 'PNG Sequence',
+      codec: 'ProRes 4444',
       seed,
       adobeReady: true,
     },
