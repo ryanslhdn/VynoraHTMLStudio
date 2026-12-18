@@ -26,6 +26,10 @@ export default function ProgressOverlay({
     {
       init: 'Menyiapkan proses…',
       'loading-iframe': 'Memuat kode HTML…',
+      'loading-ffmpeg': 'Memuat encoder FFmpeg.wasm (pertama kali ±30 MB)…',
+      'capturing-frames': `Menangkap frame transparan ${progress.current}/${progress.total}`,
+      'encoding-ffmpeg': `Mengode ProRes/PNG via FFmpeg (${progress.current}%)`,
+      'packing-zip': `Mengemas PNG Sequence ZIP (${progress.current}%)`,
       simulating: `Mensimulasikan animasi (${progress.current}/${progress.total} frame)`,
       capturing: 'Mengambil frame…',
       encoding:
@@ -70,9 +74,9 @@ export default function ProgressOverlay({
               {isImage ? 'Gambar Siap' : 'Video Siap'}
             </h3>
             <p className="overlay-subtitle">
-              {isImage
-                ? 'File gambar siap diunduh dan diunggah ke Adobe Stock'
-                : 'File video siap diunduh dan diunggah ke Adobe Stock'}
+              {outputMeta.transparent
+                ? 'True Alpha transparan — siap untuk Adobe Stock / editor'
+                : 'File siap diunduh'}
             </p>
 
             <div className="overlay-meta">
@@ -104,6 +108,21 @@ export default function ProgressOverlay({
                   <span className="meta-chip">{outputMeta.fps} FPS</span>
                   <span className="meta-chip">{outputMeta.duration}s</span>
                   <span className="meta-chip">.{outputMeta.format}</span>
+                  {outputMeta.codec && (
+                    <span className="meta-chip">{outputMeta.codec}</span>
+                  )}
+                  {outputMeta.transparent && (
+                    <span
+                      className="meta-chip"
+                      style={{
+                        background: 'rgba(59, 130, 246, 0.15)',
+                        borderColor: 'rgba(59, 130, 246, 0.4)',
+                        color: '#60a5fa',
+                      }}
+                    >
+                      True Alpha
+                    </span>
+                  )}
                   {outputMeta.greenScreen && (
                     <span
                       className="meta-chip"
@@ -181,10 +200,7 @@ export default function ProgressOverlay({
             <p className="overlay-subtitle">{phaseLabel}</p>
 
             <div className="progress-bar">
-              <div
-                className="progress-fill"
-                style={{ width: `${pct}%` }}
-              />
+              <div className="progress-fill" style={{ width: `${pct}%` }} />
             </div>
             <div className="progress-meta">
               <span>{pct}%</span>
