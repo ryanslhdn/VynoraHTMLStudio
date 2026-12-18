@@ -1,11 +1,18 @@
 import { useCallback, useRef, useState } from 'react';
 import { IframeRunner } from '../core/IframeRunner.js';
 import { createEncoder, createFallbackRecorder } from '../core/encoder.js';
-import { exportTransparentMovProRes } from '../core/ffmpegTransparent.js';
+import {
+  exportTransparentMovProRes,
+  exportTransparentMovPng,
+} from '../core/ffmpegTransparent.js';
 
 export function useVideoExporter() {
   const [isRendering, setIsRendering] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0, phase: 'idle' });
+  const [progress, setProgress] = useState({
+    current: 0,
+    total: 0,
+    phase: 'idle',
+  });
   const [outputUrl, setOutputUrl] = useState(null);
   const [outputMeta, setOutputMeta] = useState(null);
   const [error, setError] = useState(null);
@@ -14,7 +21,9 @@ export function useVideoExporter() {
   const cancelRef = useRef(false);
   const objectUrlRef = useRef(null);
 
-  const cancel = useCallback(() => { cancelRef.current = true; }, []);
+  const cancel = useCallback(() => {
+    cancelRef.current = true;
+  }, []);
 
   const reset = useCallback(() => {
     if (objectUrlRef.current) {
@@ -44,12 +53,23 @@ export function useVideoExporter() {
       duration,
       format = 'mp4',
       transparent = false,
+      transparentCodec = 'mov-png',
+      removeBackground = true,
       seed = 1,
     } = opts;
 
-    if (!code?.trim()) { setError('Kode HTML kosong. Tempel kode dulu.'); return null; }
-    if (!width || !height) { setError('Resolusi tidak valid.'); return null; }
-    if (!duration || duration <= 0) { setError('Durasi harus lebih dari 0.'); return null; }
+    if (!code?.trim()) {
+      setError('Kode HTML kosong. Tempel kode dulu.');
+      return null;
+    }
+    if (!width || !height) {
+      setError('Resolusi tidak valid.');
+      return null;
+    }
+    if (!duration || duration <= 0) {
+      setError('Durasi harus lebih dari 0.');
+      return null;
+    }
 
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -62,6 +82,10 @@ export function useVideoExporter() {
     setIsRendering(true);
     cancelRef.current = false;
 
+    const normalizedFormat = format === 'mov' ? 'mov' : 'mp4';
+    const useTrueAlphaMov = !!transparent && normalizedFormat === 'mov';
+    const useGreenScreen = !!transparent && normalizedFormat === 'mp4';
+
     let runner = null;
     let encoder = null;
 
@@ -72,19 +96,23 @@ export function useVideoExporter() {
         `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
         `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-      // ============================================================
-      // ROUTE A: Transparent → MOV ProRes 4444 (True Alpha)
-      // ============================================================
-      if (transparent) {
+      // ROUTE A: MOV True Alpha via FFmpeg
+      if (useTrueAlphaMov) {
         setProgress({ current: 0, total: 1, phase: 'loading-ffmpeg' });
 
-        const { blob, meta } = await exportTransparentMovProRes({
+        const fn =
+          transparentCodec === 'prores4444'
+            ? exportTransparentMovProRes
+            : exportTransparentMovPng;
+
+        const { blob, meta } = await fn({
           code,
           width,
           height,
           fps,
           duration,
           seed,
+          removeBackground,
           onProgress: (p) => setProgress(p),
           isCancelled: () => cancelRef.current,
         });
@@ -94,24 +122,22 @@ export function useVideoExporter() {
         const url = URL.createObjectURL(blob);
         objectUrlRef.current = url;
 
-        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-prores4444.mov`;
+        const tag = transparentCodec === 'prores4444' ? 'prores4444' : 'png-alpha';
+        const filename = `vynora-${stamp}-${width}x${height}-${fps}fps-${tag}.mov`;
         const fullMeta = { ...meta, filename };
 
         setOutputUrl(url);
         setOutputMeta(fullMeta);
         setProgress({ current: 1, total: 1, phase: 'done' });
-
         return { blob, meta: fullMeta };
       }
 
-      // ============================================================
-      // ROUTE B: Opaque → MP4 H.264 (WebCodecs / MediaRecorder)
-      // ============================================================
+      // ROUTE B: Native MP4 H.264 (opaque / green screen)
       const totalFrames = Math.max(1, Math.round(duration * fps));
       setProgress({ current: 0, total: totalFrames, phase: 'loading-iframe' });
 
       runner = new IframeRunner(code, width, height, {
-        transparent: false,
+        transparent: useGreenScreen,
         seed,
       });
       await runner.ready();
@@ -124,7 +150,7 @@ export function useVideoExporter() {
           width,
           height,
           fps,
-          greenScreen: false,
+          greenScreen: useGreenScreen,
         });
         console.info('[vynora] Encoder: WebCodecs (MP4 H.264)');
       } catch (err) {
@@ -133,7 +159,7 @@ export function useVideoExporter() {
           width,
           height,
           fps,
-          greenScreen: false,
+          greenScreen: useGreenScreen,
         });
         usedFallback = true;
       }
@@ -148,7 +174,12 @@ export function useVideoExporter() {
         const userCanvas = runner.captureAtTime(tSec * 1000);
         await encoder.addFrame(userCanvas, tSec, frameDur);
 
-        setProgress({ current: i + 1, total: totalFrames, phase: 'encoding' });
+        setProgress({
+          current: i + 1,
+          total: totalFrames,
+          phase: 'encoding',
+        });
+
         if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
       }
 
@@ -161,7 +192,8 @@ export function useVideoExporter() {
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
 
-      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps.mp4`;
+      const tag = useGreenScreen ? '-greenscreen' : '';
+      const filename = `vynora-${stamp}-${width}x${height}-${fps}fps${tag}.mp4`;
 
       const meta = {
         type: 'video',
@@ -172,6 +204,7 @@ export function useVideoExporter() {
         fps,
         duration,
         transparent: false,
+        greenScreen: useGreenScreen,
         codec: 'H.264',
         filename,
         usedFallback,
@@ -196,5 +229,14 @@ export function useVideoExporter() {
     }
   }, []);
 
-  return { isRendering, progress, outputUrl, outputMeta, error, render, cancel, reset };
+  return {
+    isRendering,
+    progress,
+    outputUrl,
+    outputMeta,
+    error,
+    render,
+    cancel,
+    reset,
+  };
 }
