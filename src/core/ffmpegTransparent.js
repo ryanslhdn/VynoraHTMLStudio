@@ -22,7 +22,9 @@ async function getFFmpeg(onStatus) {
   onStatus?.('loading-ffmpeg');
   const ffmpeg = new FFmpeg();
   ffmpeg.on('log', ({ message }) => {
-    if (/error|invalid|failed/i.test(message)) console.warn('[ffmpeg]', message);
+    if (/error|invalid|failed|unknown/i.test(message)) {
+      console.warn('[ffmpeg]', message);
+    }
   });
 
   let lastErr = null;
@@ -38,7 +40,9 @@ async function getFFmpeg(onStatus) {
     }
   }
 
-  throw new Error(`Gagal memuat FFmpeg.wasm. Detail: ${lastErr?.message || 'unknown'}`);
+  throw new Error(
+    `Gagal memuat FFmpeg.wasm. Detail: ${lastErr?.message || 'unknown'}`
+  );
 }
 
 function drawAlphaFrame(userCanvas, width, height) {
@@ -65,7 +69,11 @@ async function canvasToPngBytes(canvas) {
 
 /**
  * Ekspor MOV ProRes 4444 True Alpha via FFmpeg.wasm.
- * Wajib: -profile:v 4444, -pix_fmt yuva444p10le, -alpha_bits 16.
+ *
+ * Kunci transparansi:
+ *  - IframeRunner WAJIB dibuat dengan transparent:true
+ *  - Setiap frame di-capture ke PNG (alpha preserved)
+ *  - FFmpeg encode dengan -profile:v 4444 -pix_fmt yuva444p10le -alpha_bits 16
  */
 export async function exportTransparentMovProRes({
   code,
@@ -77,89 +85,120 @@ export async function exportTransparentMovProRes({
   onProgress,
   isCancelled,
 }) {
-  const ffmpeg = await getFFmpeg((phase) => onProgress?.({ current: 0, total: 1, phase }));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error('Dimensi tidak valid untuk ekspor MOV.');
+  }
+  if (width % 2 !== 0 || height % 2 !== 0) {
+    throw new Error(
+      `ProRes 4444 memerlukan dimensi genap. Saat ini: ${width}×${height}.`
+    );
+  }
+
+  const ffmpeg = await getFFmpeg((phase) =>
+    onProgress?.({ current: 0, total: 1, phase })
+  );
 
   const totalFrames = Math.max(1, Math.round(duration * fps));
-  const frameName = (i) => `frame_${String(i + 1).padStart(6, '0')}.png`;
+  const frameName = (i) => `frame_${String(i).padStart(6, '0')}.png`;
 
-  onProgress?.({ current: 0, total: totalFrames, phase: 'capturing-frames' });
+  // Runner dengan alpha aktif
+  const runner = new IframeRunner(code, width, height, {
+    transparent: true,
+    seed,
+  });
 
-  const runner = new IframeRunner(code, width, height, { transparent: true, seed });
   try {
     await runner.ready();
+    if (isCancelled?.()) throw new Error('Dibatalkan pengguna.');
 
+    // 1. Capture tiap frame ke PNG dengan alpha
     for (let i = 0; i < totalFrames; i++) {
       if (isCancelled?.()) throw new Error('Dibatalkan pengguna.');
-      const tSec = i / fps;
-      const userCanvas = runner.captureAtTime(tSec * 1000);
-      const alphaCanvas = drawAlphaFrame(userCanvas, width, height);
-      const bytes = await canvasToPngBytes(alphaCanvas);
-      await ffmpeg.writeFile(frameName(i), bytes);
 
-      if (i % 3 === 0 || i === totalFrames - 1) {
-        onProgress?.({ current: i + 1, total: totalFrames, phase: 'capturing-frames' });
-        await new Promise((r) => setTimeout(r, 0));
-      }
+      const userCanvas = runner.captureAtTime((i / fps) * 1000);
+      const alphaCanvas = drawAlphaFrame(userCanvas, width, height);
+      const pngBytes = await canvasToPngBytes(alphaCanvas);
+
+      await ffmpeg.writeFile(frameName(i), pngBytes);
+
+      onProgress?.({
+        current: i + 1,
+        total: totalFrames,
+        phase: 'capturing-frames',
+      });
+
+      if (i % 5 === 0) await new Promise((r) => setTimeout(r, 0));
     }
+
+    if (isCancelled?.()) throw new Error('Dibatalkan pengguna.');
+
+    // 2. Encode ProRes 4444 dengan alpha
+    onProgress?.({
+      current: 0,
+      total: 100,
+      phase: 'encoding-ffmpeg',
+    });
+
+    const args = [
+      '-framerate', String(fps),
+      '-i', 'frame_%06d.png',
+      '-c:v', 'prores_ks',
+      '-profile:v', '4444',
+      '-pix_fmt', 'yuva444p10le',
+      '-alpha_bits', '16',
+      '-vendor', 'apl0',
+      '-qscale:v', '4',
+      '-y',
+      'output.mov',
+    ];
+
+    try {
+      await ffmpeg.exec(args);
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (/unknown encoder/i.test(msg)) {
+        throw new Error(
+          'FFmpeg core tidak menyediakan encoder prores_ks. Laporan ke developer.'
+        );
+      }
+      throw err;
+    }
+
+    onProgress?.({
+      current: 100,
+      total: 100,
+      phase: 'encoding-ffmpeg',
+    });
+
+    const data = await ffmpeg.readFile('output.mov');
+    if (!data || data.length === 0) {
+      throw new Error('FFmpeg menghasilkan file kosong.');
+    }
+
+    const blob = new Blob([data.buffer], { type: 'video/quicktime' });
+
+    // 3. Cleanup file sementara di virtual FS
+    for (let i = 0; i < totalFrames; i++) {
+      try { await ffmpeg.deleteFile(frameName(i)); } catch {}
+    }
+    try { await ffmpeg.deleteFile('output.mov'); } catch {}
+
+    return {
+      blob,
+      meta: {
+        type: 'video',
+        format: 'mov',
+        codec: 'ProRes 4444',
+        transparent: true,
+        width,
+        height,
+        fps,
+        duration,
+        size: blob.size,
+        adobeReady: true,
+      },
+    };
   } finally {
     try { runner.destroy(); } catch {}
   }
-
-  if (isCancelled?.()) throw new Error('Dibatalkan pengguna.');
-  onProgress?.({ current: 0, total: 100, phase: 'encoding-ffmpeg' });
-
-  const progressHandler = ({ progress }) => {
-    const pct = Math.max(0, Math.min(100, Math.round((progress || 0) * 100)));
-    onProgress?.({ current: pct, total: 100, phase: 'encoding-ffmpeg' });
-  };
-  ffmpeg.on('progress', progressHandler);
-
-  const outputName = 'output.mov';
-  const args = [
-    '-framerate', String(fps),
-    '-start_number', '1',
-    '-i', 'frame_%06d.png',
-    '-c:v', 'prores_ks',
-    '-profile:v', '4444',
-    '-pix_fmt', 'yuva444p10le',
-    '-alpha_bits', '16',
-    '-vendor', 'apl0',
-    '-qscale:v', '9',
-    '-y',
-    outputName,
-  ];
-
-  try {
-    const ret = await ffmpeg.exec(args);
-    if (ret !== 0) throw new Error(`FFmpeg gagal encode ProRes (exit code ${ret}).`);
-  } finally {
-    try { ffmpeg.off('progress', progressHandler); } catch {}
-  }
-
-  const data = await ffmpeg.readFile(outputName);
-  if (!data || data.length === 0) throw new Error('FFmpeg menghasilkan file kosong.');
-  const blob = new Blob([data.buffer], { type: 'video/quicktime' });
-
-  for (let i = 0; i < totalFrames; i++) {
-    try { await ffmpeg.deleteFile(frameName(i)); } catch {}
-  }
-  try { await ffmpeg.deleteFile(outputName); } catch {}
-
-  return {
-    blob,
-    meta: {
-      type: 'video',
-      size: blob.size,
-      format: 'mov',
-      width,
-      height,
-      fps,
-      duration,
-      transparent: true,
-      greenScreen: false,
-      codec: 'ProRes 4444',
-      seed,
-      adobeReady: true,
-    },
-  };
 }
